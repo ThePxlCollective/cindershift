@@ -1,8 +1,8 @@
-//! The running app: hold the screen in the mode you pick and flip it with a key.
+//! The running app: shift the screen through the day and flip red on with a key.
 //!
-//! Cindershift registers a few global hotkeys and then waits, doing nothing until
-//! you press one. The display driver keeps the screen and cursor in the chosen
-//! mode, and quitting restores everything.
+//! Cindershift registers a few global hotkeys, sets the screen to the right
+//! warmth and brightness for the current time, and then keeps that up to date on
+//! a timer while it waits on the hotkeys. Quitting restores everything.
 //!
 //! These hotkeys use Windows' built in registration, which is reliable but
 //! keyboard only. Binding mouse side buttons and fully custom keys needs a lower
@@ -24,8 +24,10 @@ pub fn reset() {
 
 #[cfg(target_os = "windows")]
 mod windows {
-    use crate::display;
+    use crate::config::Config;
+    use crate::display::{self, Display};
     use crate::redmode::RedMode;
+    use crate::schedule::target_at;
     use std::ffi::c_void;
 
     type Handle = *mut c_void;
@@ -47,9 +49,13 @@ mod windows {
     const VK_PAGE_UP: u32 = 0x21;
     const VK_PAGE_DOWN: u32 = 0x22;
     const WM_HOTKEY: u32 = 0x0312;
+    const WM_TIMER: u32 = 0x0113;
 
     /// How much one press moves the red brightness.
     const STEP: f32 = 0.05;
+
+    /// How often the daily warmth and brightness are refreshed, in milliseconds.
+    const CYCLE_MS: u32 = 60_000;
 
     #[repr(C)]
     struct Point {
@@ -69,17 +75,38 @@ mod windows {
         private: u32,
     }
 
+    /// Matches the Windows SYSTEMTIME struct, used to read the local clock.
+    #[repr(C)]
+    struct SystemTime {
+        year: u16,
+        month: u16,
+        day_of_week: u16,
+        day: u16,
+        hour: u16,
+        minute: u16,
+        second: u16,
+        milliseconds: u16,
+    }
+
     #[link(name = "user32")]
     extern "system" {
         fn RegisterHotKey(window: Handle, id: i32, modifiers: u32, key: u32) -> i32;
         fn UnregisterHotKey(window: Handle, id: i32) -> i32;
         fn GetMessageW(message: *mut Message, window: Handle, min: u32, max: u32) -> i32;
+        fn SetTimer(window: Handle, id: usize, elapse: u32, callback: *const c_void) -> usize;
+        fn KillTimer(window: Handle, id: usize) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetLocalTime(time: *mut SystemTime);
     }
 
     /// Run Cindershift until the quit hotkey is pressed. Registers the hotkeys,
-    /// waits on them, and restores the screen on the way out.
+    /// starts the daily cycle, waits, and restores the screen on the way out.
     pub fn run() {
         let mut display = display::active();
+        let config = Config::default();
         let combo = MOD_CONTROL | MOD_ALT | MOD_NO_REPEAT;
 
         // SAFETY: registering global hotkeys against this thread's message queue.
@@ -92,7 +119,12 @@ mod windows {
             ok
         };
 
-        println!("Cindershift is running.");
+        // Set the screen for right now, then keep it current on a one minute timer.
+        apply_cycle(&mut display, &config);
+        // SAFETY: a thread timer that posts WM_TIMER onto this queue every minute.
+        let timer = unsafe { SetTimer(std::ptr::null_mut(), 0, CYCLE_MS, std::ptr::null()) };
+
+        println!("Cindershift is running. Warmth and brightness follow the time of day.");
         println!("  Ctrl+Alt+R          cycle red mode (off, readable red, pure red)");
         println!("  Ctrl+Alt+PageUp     less dim");
         println!("  Ctrl+Alt+PageDown   more dim");
@@ -107,24 +139,26 @@ mod windows {
         // It returns 0 at quit and -1 on error, so the loop ends on anything but a
         // real message.
         while unsafe { GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) } > 0 {
-            if message.message != WM_HOTKEY {
-                continue;
-            }
-            match message.w_param as i32 {
-                ID_TOGGLE => {
-                    mode = mode.next();
-                    display.set_red_mode(mode);
-                    println!("Red mode: {mode:?}");
-                }
-                ID_BRIGHTER => display.nudge_red_level(STEP),
-                ID_DIMMER => display.nudge_red_level(-STEP),
-                ID_QUIT => break,
+            match message.message {
+                WM_HOTKEY => match message.w_param as i32 {
+                    ID_TOGGLE => {
+                        mode = mode.next();
+                        display.set_red_mode(mode);
+                        println!("Red mode: {mode:?}");
+                    }
+                    ID_BRIGHTER => display.nudge_red_level(STEP),
+                    ID_DIMMER => display.nudge_red_level(-STEP),
+                    ID_QUIT => break,
+                    _ => {}
+                },
+                WM_TIMER => apply_cycle(&mut display, &config),
                 _ => {}
             }
         }
 
-        // SAFETY: releasing exactly the hotkeys we registered above.
+        // SAFETY: stop the timer and release exactly the hotkeys we registered.
         unsafe {
+            KillTimer(std::ptr::null_mut(), timer);
             for id in [ID_TOGGLE, ID_BRIGHTER, ID_DIMMER, ID_QUIT] {
                 UnregisterHotKey(std::ptr::null_mut(), id);
             }
@@ -138,6 +172,29 @@ mod windows {
     pub fn reset() {
         display::reset();
         println!("Screen and cursor restored.");
+    }
+
+    /// Set the screen's warmth and brightness to match the daily curves right now.
+    fn apply_cycle(display: &mut Box<dyn Display>, config: &Config) {
+        let target = target_at(&config.warmth, &config.brightness, local_hour());
+        display.apply(target);
+    }
+
+    /// The current local time as an hour from 0.0 to 24.0.
+    fn local_hour() -> f32 {
+        let mut now = SystemTime {
+            year: 0,
+            month: 0,
+            day_of_week: 0,
+            day: 0,
+            hour: 0,
+            minute: 0,
+            second: 0,
+            milliseconds: 0,
+        };
+        // SAFETY: GetLocalTime fills the struct we hand it.
+        unsafe { GetLocalTime(&mut now) };
+        now.hour as f32 + now.minute as f32 / 60.0
     }
 
     /// An all zero message to hand to `GetMessageW`.

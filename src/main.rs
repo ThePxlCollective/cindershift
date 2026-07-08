@@ -1,16 +1,18 @@
 //! Cindershift entry point.
 //!
-//! With no arguments Cindershift starts running: it registers its hotkeys and
-//! holds the screen in whatever mode you pick until you quit. Two small
-//! subcommands help alongside it: `schedule` prints how the day's warmth and
-//! brightness curve would look, and `reset` forces the screen and cursor back to
-//! normal in the rare case anything was left in a mode.
+//! With no arguments Cindershift starts running: it shifts the screen's warmth
+//! and brightness through the day, registers its hotkeys, and holds whatever mode
+//! you pick until you quit. A few small subcommands help alongside it:
+//!   schedule       print how the day's warmth and brightness curve would look
+//!   autostart ...  turn launch-at-login on, off, or show its status
+//!   reset          force the screen and cursor back to normal
 
 // The app is still being wired up one module at a time. Some of the scaffolding
 // is defined a step ahead of being called, so we quiet the unused warnings until
 // those pieces are connected.
 #![allow(dead_code)]
 
+mod autostart;
 mod config;
 mod display;
 mod hotkeys;
@@ -23,10 +25,39 @@ use config::Config;
 use schedule::target_at;
 
 fn main() {
-    match std::env::args().nth(1).as_deref() {
+    let mut args = std::env::args().skip(1);
+    match args.next().as_deref() {
         Some("schedule") => print_schedule(),
         Some("reset") => runtime::reset(),
+        Some("autostart") => autostart_command(args.next().as_deref()),
         _ => runtime::run(),
+    }
+}
+
+/// Handle `cindershift autostart on|off|status`.
+fn autostart_command(action: Option<&str>) {
+    match action {
+        Some("on") => {
+            if autostart::enable() {
+                println!("Autostart is on. Cindershift will launch when you log in.");
+            } else {
+                println!("Could not turn autostart on.");
+            }
+        }
+        Some("off") => {
+            if autostart::disable() {
+                println!("Autostart is off.");
+            } else {
+                println!("Could not turn autostart off. It may already be off.");
+            }
+        }
+        Some("status") | None => {
+            let state = if autostart::is_enabled() { "on" } else { "off" };
+            println!("Autostart is {state}.");
+        }
+        Some(other) => {
+            println!("Unknown autostart option '{other}'. Use on, off, or status.");
+        }
     }
 }
 

@@ -1,15 +1,14 @@
 //! The Windows color pipeline.
 //!
-//! The red modes use the Magnification color transform: a full screen color
-//! matrix, the same engine behind Windows' own accessibility color filters. It
-//! sidesteps the limit Windows puts on gamma ramps, needs no reboot, and can
-//! express monochrome red, which a per channel gamma ramp cannot.
+//! Two mechanisms live here, each suited to its job. The on demand red modes use
+//! the Magnification color transform, a full screen color matrix that Windows
+//! does not clamp and that can express monochrome red. The daily warmth and
+//! brightness shifts use the graphics card's gamma ramp, which is the natural fit
+//! for gentle color temperature changes and which Windows accepts happily.
 //!
 //! The Magnification calls are loaded from the system at runtime rather than
 //! linked at build time, so the app does not depend on that library being present
-//! at compile time. Warmth and brightness will ride the graphics card's gamma
-//! ramp instead, since those are gentle shifts that Windows accepts. That part
-//! gets wired up next.
+//! at compile time.
 
 use super::Display;
 use crate::redmode::RedMode;
@@ -23,9 +22,13 @@ use std::mem;
 const DEFAULT_RED_LEVEL: f32 = 0.2;
 
 /// How bright the red cursor is, from 0.0 to 1.0. Kept apart from the screen's
-/// red level and set higher, so the pointer stays brighter than the background
-/// and does not blend in. A slider will move this.
-const DEFAULT_CURSOR_LEVEL: f32 = 1.0;
+/// red level and set higher, so the pointer stays visible against the background.
+/// A slider will move this.
+const DEFAULT_CURSOR_LEVEL: f32 = 0.8;
+
+/// A gamma ramp holds 256 levels for each of the red, green, and blue channels,
+/// laid out one channel after another.
+const RAMP: usize = 256 * 3;
 
 /// A full screen color transform. Windows treats each pixel as the row vector
 /// `[red, green, blue, alpha, 1]` and multiplies it by this 5x5 matrix, so a
@@ -35,7 +38,7 @@ struct ColorEffect {
     matrix: [f32; 25],
 }
 
-/// An opaque Windows handle, here a loaded library.
+/// An opaque Windows handle: a loaded library, or a screen device context.
 type Handle = *mut c_void;
 
 // The shapes of the three Magnification calls we look up at runtime.
@@ -43,8 +46,6 @@ type MagInitialize = unsafe extern "system" fn() -> i32;
 type MagUninitialize = unsafe extern "system" fn() -> i32;
 type MagSetFullscreenColorEffect = unsafe extern "system" fn(*const ColorEffect) -> i32;
 
-// Loading a library and finding a function inside it. These live in kernel32,
-// which is always available, so unlike Magnification they can be linked normally.
 #[link(name = "kernel32")]
 extern "system" {
     fn LoadLibraryW(name: *const u16) -> Handle;
@@ -52,15 +53,32 @@ extern "system" {
     fn GetProcAddress(module: Handle, name: *const u8) -> *const c_void;
 }
 
+#[link(name = "user32")]
+extern "system" {
+    fn GetDC(window: Handle) -> Handle;
+    fn ReleaseDC(window: Handle, context: Handle) -> i32;
+}
+
+#[link(name = "gdi32")]
+extern "system" {
+    fn GetDeviceGammaRamp(context: Handle, ramp: *mut u16) -> i32;
+    fn SetDeviceGammaRamp(context: Handle, ramp: *const u16) -> i32;
+}
+
 pub struct WindowsDisplay {
+    /// Device context for the whole screen, used for the gamma ramp.
+    screen: Handle,
+    /// The gamma ramp exactly as it was before Cindershift touched it, so we can
+    /// always put the screen back the way we found it.
+    original_gamma: [u16; RAMP],
     /// The loaded Magnification library, or null if it could not be loaded.
     library: Handle,
-    /// The one call we make often, kept ready once looked up.
+    /// The one Magnification call we make often, kept ready once looked up.
     set_effect: Option<MagSetFullscreenColorEffect>,
-    /// Paired with the initialize call, run once on the way out.
+    /// Paired with the Magnification initialize call, run once on the way out.
     uninitialize: Option<MagUninitialize>,
-    /// Whether the runtime started cleanly. Without it the effect calls do
-    /// nothing, so we check before leaning on them.
+    /// Whether the Magnification runtime started cleanly. Without it the red modes
+    /// do nothing, so we check before leaning on them.
     ready: bool,
     /// How bright the red modes come out. See `DEFAULT_RED_LEVEL`.
     red_level: f32,
@@ -74,21 +92,28 @@ pub struct WindowsDisplay {
 
 impl WindowsDisplay {
     pub fn new() -> Self {
-        // SAFETY: we load Magnification by name, look up its three calls, and run
-        // its initializer. Every pointer is checked before it is used.
+        // SAFETY: take a device context for the whole screen and record its
+        // current gamma ramp so it can be restored, then load Magnification for
+        // the red modes. Every pointer is checked before it is used.
         unsafe {
+            let screen = GetDC(std::ptr::null_mut());
+            let mut original_gamma = [0u16; RAMP];
+            GetDeviceGammaRamp(screen, original_gamma.as_mut_ptr());
+
             let library = LoadLibraryW(wide("Magnification.dll").as_ptr());
-            if library.is_null() {
-                return WindowsDisplay::unavailable();
-            }
-
-            let initialize: Option<MagInitialize> = find(library, b"MagInitialize\0");
-            let set_effect = find(library, b"MagSetFullscreenColorEffect\0");
-            let uninitialize = find(library, b"MagUninitialize\0");
-
-            let ready = matches!(initialize, Some(start) if start() != 0);
+            let (set_effect, uninitialize, ready) = if library.is_null() {
+                (None, None, false)
+            } else {
+                let initialize: Option<MagInitialize> = find(library, b"MagInitialize\0");
+                let set_effect = find(library, b"MagSetFullscreenColorEffect\0");
+                let uninitialize = find(library, b"MagUninitialize\0");
+                let ready = matches!(initialize, Some(start) if start() != 0);
+                (set_effect, uninitialize, ready)
+            };
 
             WindowsDisplay {
+                screen,
+                original_gamma,
                 library,
                 set_effect,
                 uninitialize,
@@ -98,20 +123,6 @@ impl WindowsDisplay {
                 cursor_red: false,
                 red_mode: RedMode::Off,
             }
-        }
-    }
-
-    /// A driver that does nothing, used when Magnification is not available.
-    fn unavailable() -> Self {
-        WindowsDisplay {
-            library: std::ptr::null_mut(),
-            set_effect: None,
-            uninitialize: None,
-            ready: false,
-            red_level: DEFAULT_RED_LEVEL,
-            cursor_level: DEFAULT_CURSOR_LEVEL,
-            cursor_red: false,
-            red_mode: RedMode::Off,
         }
     }
 
@@ -141,11 +152,27 @@ impl WindowsDisplay {
             _ => false,
         }
     }
+
+    /// Push a gamma ramp to the screen.
+    fn set_gamma(&self, ramp: &[u16; RAMP]) {
+        // SAFETY: the ramp is exactly the size Windows expects.
+        unsafe { SetDeviceGammaRamp(self.screen, ramp.as_ptr()) };
+    }
 }
 
 impl Display for WindowsDisplay {
-    fn apply(&mut self, _target: ScreenTarget) {
-        // TODO: warmth and brightness ride the gamma ramp; wired next.
+    fn apply(&mut self, target: ScreenTarget) {
+        let (red, green, blue) = kelvin_to_rgb(target.warmth_kelvin);
+        let brightness = target.brightness.clamp(0.0, 1.0);
+        let mut ramp = [0u16; RAMP];
+        for level in 0..256 {
+            // The straight, untouched value for this input level.
+            let base = (level * 257) as f32;
+            ramp[level] = scale(base, red * brightness);
+            ramp[256 + level] = scale(base, green * brightness);
+            ramp[512 + level] = scale(base, blue * brightness);
+        }
+        self.set_gamma(&ramp);
     }
 
     fn set_red_mode(&mut self, mode: RedMode) {
@@ -174,8 +201,8 @@ impl Display for WindowsDisplay {
 
 impl Drop for WindowsDisplay {
     fn drop(&mut self) {
-        // Clear the screen back to normal and shut the runtime down, so we never
-        // leave someone stuck in red, even on a panic.
+        // Put everything back the way we found it, even on a panic, so we never
+        // leave the screen or cursor stuck in a mode.
         if self.cursor_red {
             super::cursor::restore();
         }
@@ -186,11 +213,55 @@ impl Drop for WindowsDisplay {
                 unsafe { stop() };
             }
         }
+        // SAFETY: restore the original gamma ramp and release the screen context.
+        unsafe {
+            SetDeviceGammaRamp(self.screen, self.original_gamma.as_ptr());
+            ReleaseDC(std::ptr::null_mut(), self.screen);
+        }
         if !self.library.is_null() {
             // SAFETY: releasing the library we loaded in `new`.
             unsafe { FreeLibrary(self.library) };
         }
     }
+}
+
+/// One gamma ramp entry: the straight value scaled by a channel factor, capped at
+/// the top of the 16 bit range.
+fn scale(base: f32, factor: f32) -> u16 {
+    (base * factor).clamp(0.0, 65535.0) as u16
+}
+
+/// Approximate the red, green, and blue weights of a color temperature in Kelvin,
+/// each from 0.0 to 1.0. Lower temperatures pull green and blue down, which is
+/// what makes the screen look warm. Based on Tanner Helland's widely used curve.
+fn kelvin_to_rgb(kelvin: f32) -> (f32, f32, f32) {
+    let t = (kelvin / 100.0).clamp(10.0, 400.0);
+
+    let red = if t <= 66.0 {
+        255.0
+    } else {
+        329.6987 * (t - 60.0).powf(-0.1332048)
+    };
+
+    let green = if t <= 66.0 {
+        99.4708 * t.ln() - 161.1196
+    } else {
+        288.1222 * (t - 60.0).powf(-0.0755148)
+    };
+
+    let blue = if t >= 66.0 {
+        255.0
+    } else if t <= 19.0 {
+        0.0
+    } else {
+        138.5177 * (t - 10.0).ln() - 305.0448
+    };
+
+    (
+        (red / 255.0).clamp(0.0, 1.0),
+        (green / 255.0).clamp(0.0, 1.0),
+        (blue / 255.0).clamp(0.0, 1.0),
+    )
 }
 
 /// Turn a string into the null terminated wide form Windows expects.
@@ -283,5 +354,13 @@ mod tests {
 
         display.set_red_mode(RedMode::Off);
         println!("Restored the screen and the cursor.");
+    }
+
+    #[test]
+    fn warm_light_pulls_blue_down_more_than_red() {
+        // A warm evening temperature should keep red full while cutting blue back.
+        let (red, _green, blue) = kelvin_to_rgb(2700.0);
+        assert!(red > blue);
+        assert!(red > 0.9);
     }
 }
