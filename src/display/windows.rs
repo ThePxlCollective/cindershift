@@ -17,6 +17,11 @@ use crate::schedule::ScreenTarget;
 use std::ffi::c_void;
 use std::mem;
 
+/// How bright the red modes are, from 0.0 (off) to 1.0 (full strength). Real red
+/// light is meant to be dim and easy on the eyes, so the default sits low rather
+/// than blasting the screen at full red. The brightness hotkeys will move this.
+const DEFAULT_RED_LEVEL: f32 = 0.3;
+
 /// A full screen color transform. Windows treats each pixel as the row vector
 /// `[red, green, blue, alpha, 1]` and multiplies it by this 5x5 matrix, so a
 /// column decides how much every input channel feeds one output channel.
@@ -52,6 +57,8 @@ pub struct WindowsDisplay {
     /// Whether the runtime started cleanly. Without it the effect calls do
     /// nothing, so we check before leaning on them.
     ready: bool,
+    /// How bright the red modes come out. See `DEFAULT_RED_LEVEL`.
+    red_level: f32,
     red_mode: RedMode,
 }
 
@@ -76,6 +83,7 @@ impl WindowsDisplay {
                 set_effect,
                 uninitialize,
                 ready,
+                red_level: DEFAULT_RED_LEVEL,
                 red_mode: RedMode::Off,
             }
         }
@@ -88,6 +96,7 @@ impl WindowsDisplay {
             set_effect: None,
             uninitialize: None,
             ready: false,
+            red_level: DEFAULT_RED_LEVEL,
             red_mode: RedMode::Off,
         }
     }
@@ -112,8 +121,8 @@ impl Display for WindowsDisplay {
         self.red_mode = mode;
         let effect = match mode {
             RedMode::Off => identity(),
-            RedMode::Pure => pure_red(),
-            RedMode::Monochrome => monochrome_red(),
+            RedMode::Pure => pure_red(self.red_level),
+            RedMode::Monochrome => monochrome_red(self.red_level),
         };
         self.apply_effect(&effect);
     }
@@ -171,31 +180,34 @@ fn identity() -> ColorEffect {
     }
 }
 
-/// Keeps red as it is and drops green and blue to nothing. Simple and solid,
-/// though anything that was pure green or blue goes dark.
-fn pure_red() -> ColorEffect {
+/// Keeps only the red channel and scales it down to `level`, so the screen glows
+/// a dim red. Anything that was pure green or blue goes dark.
+fn pure_red(level: f32) -> ColorEffect {
     ColorEffect {
         #[rustfmt::skip]
         matrix: [
-            1.0, 0.0, 0.0, 0.0, 0.0, // red in   -> red out
-            0.0, 0.0, 0.0, 0.0, 0.0, // green in -> nothing
-            0.0, 0.0, 0.0, 0.0, 0.0, // blue in  -> nothing
-            0.0, 0.0, 0.0, 1.0, 0.0, // alpha kept
-            0.0, 0.0, 0.0, 0.0, 1.0,
+            level, 0.0, 0.0, 0.0, 0.0, // red in scaled down -> red out
+            0.0,   0.0, 0.0, 0.0, 0.0, // green in -> nothing
+            0.0,   0.0, 0.0, 0.0, 0.0, // blue in  -> nothing
+            0.0,   0.0, 0.0, 1.0, 0.0, // alpha kept
+            0.0,   0.0, 0.0, 0.0, 1.0,
         ],
     }
 }
 
-/// Folds each pixel's brightness onto the red channel, so the whole screen reads
-/// as shades of red and stays usable. The weights match how the eye senses
-/// brightness across red, green, and blue.
-fn monochrome_red() -> ColorEffect {
+/// Folds each pixel's brightness onto the red channel and scales it down to
+/// `level`, so the whole screen reads as dim shades of red and stays usable. The
+/// weights match how the eye senses brightness across red, green, and blue.
+fn monochrome_red(level: f32) -> ColorEffect {
+    let red = 0.299 * level;
+    let green = 0.587 * level;
+    let blue = 0.114 * level;
     ColorEffect {
         #[rustfmt::skip]
         matrix: [
-            0.299, 0.0, 0.0, 0.0, 0.0, // red   feeds red out
-            0.587, 0.0, 0.0, 0.0, 0.0, // green feeds red out
-            0.114, 0.0, 0.0, 0.0, 0.0, // blue  feeds red out
+            red,   0.0, 0.0, 0.0, 0.0, // red   feeds red out
+            green, 0.0, 0.0, 0.0, 0.0, // green feeds red out
+            blue,  0.0, 0.0, 0.0, 0.0, // blue  feeds red out
             0.0,   0.0, 0.0, 1.0, 0.0, // alpha kept
             0.0,   0.0, 0.0, 0.0, 1.0,
         ],
@@ -206,9 +218,9 @@ fn monochrome_red() -> ColorEffect {
 mod tests {
     use super::*;
 
-    // A hands on check that flips the whole screen to a red mode for a few seconds
-    // and then restores it. Ignored by default since it takes over the display.
-    // Run it on its own with:
+    // A hands on check that walks through a few red brightness levels so you can
+    // see what feels comfortable, then restores the screen. Ignored by default
+    // since it takes over the display. Run it on its own with:
     //   cargo test red_flip -- --ignored --nocapture
     #[test]
     #[ignore]
@@ -218,13 +230,11 @@ mod tests {
         let display = WindowsDisplay::new();
         println!("Magnification runtime ready: {}", display.ready);
 
-        let pure_ok = display.apply_effect(&pure_red());
-        println!("Pure red accepted: {pure_ok} (screen should be red for 4s)");
-        thread::sleep(Duration::from_secs(4));
-
-        let mono_ok = display.apply_effect(&monochrome_red());
-        println!("Monochrome red accepted: {mono_ok} (readable red for 4s)");
-        thread::sleep(Duration::from_secs(4));
+        for level in [0.5, 0.35, 0.2] {
+            display.apply_effect(&monochrome_red(level));
+            println!("Monochrome red at {level} strength for 5s");
+            thread::sleep(Duration::from_secs(5));
+        }
 
         display.apply_effect(&identity());
         println!("Restored the original screen.");
