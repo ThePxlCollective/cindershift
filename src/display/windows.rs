@@ -128,7 +128,9 @@ impl WindowsDisplay {
     }
 
     /// Keep the mouse cursor in step with the mode, since the screen color effect
-    /// cannot reach it on its own.
+    /// cannot reach it on its own. Each mode gets its own tint: monochrome uses a
+    /// warm orange-red so the cursor reads against a red-toned screen; pure uses
+    /// near-zero green and blue so it does not look grey against a red-only screen.
     fn follow_with_cursor(&mut self, mode: RedMode) {
         match mode {
             RedMode::Off => {
@@ -137,8 +139,12 @@ impl WindowsDisplay {
                     self.cursor_red = false;
                 }
             }
-            RedMode::Pure | RedMode::Monochrome => {
-                super::cursor::swap_red(self.cursor_level);
+            RedMode::Monochrome => {
+                super::cursor::swap_red(self.cursor_level, 80.0, 40.0);
+                self.cursor_red = true;
+            }
+            RedMode::Pure => {
+                super::cursor::swap_red(self.cursor_level, 20.0, 20.0);
                 self.cursor_red = true;
             }
         }

@@ -108,13 +108,16 @@ mod windows {
         let mut display = display::active();
         let config = Config::default();
         let combo = MOD_CONTROL | MOD_ALT | MOD_NO_REPEAT;
+        let combo_repeat = MOD_CONTROL | MOD_ALT;
 
         // SAFETY: registering global hotkeys against this thread's message queue.
+        // Toggle and quit use no-repeat so a held key can't spam them. The
+        // brightness keys allow repeat so holding them ramps the level smoothly.
         let all_registered = unsafe {
             let mut ok = true;
             ok &= RegisterHotKey(std::ptr::null_mut(), ID_TOGGLE, combo, VK_R) != 0;
-            ok &= RegisterHotKey(std::ptr::null_mut(), ID_BRIGHTER, combo, VK_UP) != 0;
-            ok &= RegisterHotKey(std::ptr::null_mut(), ID_DIMMER, combo, VK_DOWN) != 0;
+            ok &= RegisterHotKey(std::ptr::null_mut(), ID_BRIGHTER, combo_repeat, VK_UP) != 0;
+            ok &= RegisterHotKey(std::ptr::null_mut(), ID_DIMMER, combo_repeat, VK_DOWN) != 0;
             ok &= RegisterHotKey(std::ptr::null_mut(), ID_QUIT, combo, VK_Q) != 0;
             ok
         };

@@ -47,13 +47,11 @@ const RECOLORED: [u16; 12] = [
     OCR_HELP,
 ];
 
-// The red cursor's lightest color: a soft pink red. The extra green and blue
-// lift it to a lighter hue than the pure red screen, so it stands out by color
-// rather than by being harshly bright. The dark parts of the cursor scale down
-// toward black from here.
+// The red channel is always full for the cursor. Green and blue are passed in
+// by the caller so each mode can tune the tint independently — monochrome needs
+// a warmer red to pop against a red-toned screen, pure needs near-zero green
+// and blue so it does not look grey against a red-only background.
 const CURSOR_R: f32 = 255.0;
-const CURSOR_G: f32 = 155.0;
-const CURSOR_B: f32 = 155.0;
 
 // Values from the Windows headers, named here so the calls below read clearly.
 const IMAGE_CURSOR: u32 = 2;
@@ -135,14 +133,14 @@ extern "system" {
 }
 
 /// Swap the recolored cursors in for every mode that uses one. `brightness` is
-/// the cursor's own setting, kept apart from the screen's red level so the
-/// pointer can stay brighter than the background and not blend in.
-pub(super) fn swap_red(brightness: f32) {
+/// the cursor's own setting. `tint_g` and `tint_b` control how much green and
+/// blue the bright parts carry: lower values mean a purer, more saturated red.
+pub(super) fn swap_red(brightness: f32, tint_g: f32, tint_b: f32) {
     for &id in &RECOLORED {
         // SAFETY: each call builds one red cursor and hands it to Windows, which
         // then owns it.
         unsafe {
-            if let Some(cursor) = red_copy(id, brightness) {
+            if let Some(cursor) = red_copy(id, brightness, tint_g, tint_b) {
                 SetSystemCursor(cursor, id as u32);
             }
         }
@@ -164,7 +162,7 @@ pub(super) fn restore() {
 ///
 /// SAFETY: calls a chain of Windows drawing functions. Every handle is checked
 /// before use and every temporary object we make is freed before returning.
-unsafe fn red_copy(system_id: u16, brightness: f32) -> Option<Handle> {
+unsafe fn red_copy(system_id: u16, brightness: f32, tint_g: f32, tint_b: f32) -> Option<Handle> {
     let width = GetSystemMetrics(SM_CXCURSOR);
     let height = GetSystemMetrics(SM_CYCURSOR);
     if width <= 0 || height <= 0 {
@@ -241,8 +239,8 @@ unsafe fn red_copy(system_id: u16, brightness: f32) -> Option<Handle> {
         // (the bright body), scaled by the cursor's own brightness setting.
         let strength = ((0.299 * r + 0.587 * g + 0.114 * b) / 255.0 * brightness).clamp(0.0, 1.0);
         let red = (CURSOR_R * strength) as u32;
-        let green = (CURSOR_G * strength) as u32;
-        let blue = (CURSOR_B * strength) as u32;
+        let green = (tint_g * strength) as u32;
+        let blue = (tint_b * strength) as u32;
         *canvas_pixels.add(i) = 0xFF00_0000 | (red << 16) | (green << 8) | blue;
     }
 
