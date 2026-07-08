@@ -18,10 +18,11 @@ It stays out of your way. Small, quiet, and you can bind everything to whatever 
 
 This is the part I cared about most. A red tint drawn on top of your screen doesn't do much, because the screen is still pushing out all the blue and green light behind it. Cindershift changes the actual signal going to your display so the green and blue basically stop, and what is left is real red light. On an OLED those pixels put out nothing extra, so the red comes through clean. Blue light late at night is the thing that messes with your sleep, and for me my head, so cutting it is the whole point.
 
-There are two red modes and you switch between them with a key:
+There are three red modes and you cycle through them with a key:
 
 - Monochrome red turns everything into shades of red so you can still read and use your screen normally.
 - Pure red drops green and blue completely, which is the simplest and most solid version. This is my personal favorite; it is my love child and you can't take him from me. 
+- Amber is monochrome's softer cousin. Same readable idea, but it lands on a warm amber glow instead of a hard red, which is gentler on the eyes.
 
 ## Brightness
 
@@ -29,7 +30,34 @@ Cindershift dims in software instead of leaning on your monitor's own brightness
 
 ## Where it's at
 
-This is early. The layout of the app is in place and the daily schedule logic works. From here I'm building out the display hookup for each operating system, the settings window with the curve editor, and the global hotkeys. Downloads for Windows, macOS, and Linux will show up on the releases page once there is something worth installing. 
+Windows is ready to use. The daily warmth and brightness cycle, all three red modes, the red cursor, the tray icon, and the settings window are working. macOS and Linux are still stubs I'm building out, so for now this is Windows only. Downloads show up on the releases page.
+
+## Install (Windows)
+
+Grab `cindershift.exe` from the [latest release](https://github.com/ThePxlCollective/cindershift/releases) and run it once from a terminal to set it up:
+
+    cindershift install
+
+That copies it somewhere stable and turns on launch at login. From then on it just lives in the tray. To start it right away without logging out and back in:
+
+    cindershift
+
+To turn it off for good, quit it from the tray (or Ctrl+Alt+Q) and run `cindershift autostart off`.
+
+## Keys
+
+- Ctrl+Alt+R cycles the red modes: off, monochrome, pure, amber
+- Ctrl+Alt+Up and Ctrl+Alt+Down make the screen brighter or dimmer
+- Ctrl+Alt+Q quits and puts your screen back to normal
+
+Right-click the tray icon (or double-click it) for Settings. In there you choose Day cycle, where the screen shifts through the day on its own, or Constant, where it holds one warmth and brightness you set. You can also flip on a red mode from the swatches without touching the keyboard.
+
+## Build from source
+
+You need Rust. Then:
+
+    cargo build --release
+    ./target/release/cindershift install
 
 ## How it started
 
