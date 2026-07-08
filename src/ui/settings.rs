@@ -1,12 +1,14 @@
-//! Slider-based settings window with live screen preview.
+//! The Cindershift settings window.
 //!
-//! A mode toggle picks between "Day cycle" (the screen shifts through the day on
-//! its curve) and "Constant" (it holds one warmth and brightness you set). Two
-//! sliders — warmth and brightness — update live as you drag them, so you see
-//! exactly what you are choosing before you commit. A row of red-mode swatches
-//! turns each red mode on with a click, for people who would rather not use the
-//! keyboard shortcut. Save writes the day curve or a flat constant depending on
-//! the mode; Cancel puts the screen back the way it was when you opened it.
+//! A small frameless card, painted entirely by hand so it can carry the app's
+//! own look: a night-sky-to-ember gradient, warm cream text, and amber accents —
+//! a mountain-campfire feel rather than a grey system dialog. There are no child
+//! controls; everything (the mode toggle, the two sliders, the red-mode swatches,
+//! and the buttons) is drawn in one paint pass and driven by mouse hit-testing.
+//!
+//! The mode toggle picks between "Day cycle" (the screen follows the day curve and
+//! the sliders are locked) and "Constant" (hold one warmth and brightness). The
+//! red-mode swatches turn a red mode on in the running app with a click.
 
 use crate::config::Config;
 use crate::schedule::{Curve, ScreenTarget, target_at};
@@ -22,84 +24,106 @@ type LPARAM = isize;
 type LRESULT = isize;
 type BOOL   = i32;
 
-// Window messages
-const WM_CREATE:  u32 = 0x0001;
-const WM_DESTROY: u32 = 0x0002;
-const WM_CLOSE:   u32 = 0x0010;
-const WM_SETFONT: u32 = 0x0030;
-const WM_DRAWITEM: u32 = 0x002B;
-const WM_COMMAND: u32 = 0x0111;
-const WM_HSCROLL: u32 = 0x0114;
+// Window messages.
+const WM_CREATE:      u32 = 0x0001;
+const WM_DESTROY:     u32 = 0x0002;
+const WM_PAINT:       u32 = 0x000F;
+const WM_CLOSE:       u32 = 0x0010;
+const WM_ERASEBKGND:  u32 = 0x0014;
+const WM_MOUSEMOVE:   u32 = 0x0200;
+const WM_LBUTTONDOWN: u32 = 0x0201;
+const WM_LBUTTONUP:   u32 = 0x0202;
+const WM_NCLBUTTONDOWN: u32 = 0x00A1;
 
-// Trackbar messages (WM_USER + N)
-const TBM_GETPOS:    u32 = 0x0400;
-const TBM_SETPOS:    u32 = 0x0405;
-const TBM_SETRANGE:  u32 = 0x0406;
-const TBM_SETLINESIZE: u32 = 0x040B;
-const TBM_SETPAGESIZE: u32 = 0x0415;
+// Window styles.
+const WS_POPUP:   u32 = 0x8000_0000;
+const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
+const CS_DROPSHADOW: u32 = 0x0002_0000;
 
-// Window styles
-const WS_OVERLAPPED: u32 = 0x00000000;
-const WS_CAPTION:    u32 = 0x00C00000;
-const WS_SYSMENU:    u32 = 0x00080000;
-const WS_CHILD:      u32 = 0x40000000;
-const WS_VISIBLE:    u32 = 0x10000000;
-const WS_TABSTOP:    u32 = 0x00010000;
-const WS_GROUP:      u32 = 0x00020000;
-const SS_RIGHT:      u32 = 0x00000002;
-const SS_CENTER:     u32 = 0x00000001;
-const TBS_AUTOTICKS: u32 = 0x00000001;
-const BS_AUTORADIOBUTTON: u32 = 0x00000009;
-const BS_OWNERDRAW:  u32 = 0x0000000B;
-const WHITE_BRUSH:   i32 = 0;
-const PS_SOLID:      i32 = 0;
+// GDI odds and ends.
+const NULL_PEN:   i32 = 8;
+const NULL_BRUSH: i32 = 5;
+const TRANSPARENT: i32 = 1;
+const SRCCOPY:    u32 = 0x00CC_0020;
+const CLEARTYPE_QUALITY: u32 = 5;
+const DEFAULT_CHARSET:   u32 = 1;
+const GRADIENT_FILL_RECT_V: u32 = 1;
+const SW_SHOW: i32 = 5;
+const HTCAPTION: usize = 2;
 
-// Button check messages/state, for the mode radio buttons.
-const BM_GETCHECK: u32 = 0x00F0;
-const BM_SETCHECK: u32 = 0x00F1;
-const BST_CHECKED: usize = 1;
+// DrawText flags.
+const DT_LEFT:   u32 = 0x0000;
+const DT_CENTER: u32 = 0x0001;
+const DT_RIGHT:  u32 = 0x0002;
+const DT_VCENTER: u32 = 0x0004;
+const DT_SINGLELINE: u32 = 0x0020;
+const LEFT:   u32 = DT_LEFT | DT_VCENTER | DT_SINGLELINE;
+const RIGHT:  u32 = DT_RIGHT | DT_VCENTER | DT_SINGLELINE;
+const CENTER: u32 = DT_CENTER | DT_VCENTER | DT_SINGLELINE;
 
 const GWLP_USERDATA: i32 = -21;
-const DEFAULT_GUI_FONT: i32 = 17;
-const ICC_BAR_CLASSES:  u32 = 0x00000004;
 
-// Control IDs
-const ID_SAVE:      usize = 101;
-const ID_CANCEL:    usize = 102;
-const ID_SW:        usize = 103; // slider warmth
-const ID_SB:        usize = 104; // slider brightness
-const ID_VW:        usize = 105; // value label warmth
-const ID_VB:        usize = 106; // value label brightness
-const ID_RB_FOLLOW: usize = 109; // radio: day cycle
-const ID_RB_HOLD:   usize = 110; // radio: constant
+// ── Campfire palette (COLORREF is 0x00BBGGRR) ────────────────────────────────
+const fn rgb(r: u8, g: u8, b: u8) -> u32 {
+    (b as u32) << 16 | (g as u32) << 8 | r as u32
+}
+const BG_TOP:     (u8, u8, u8) = (20, 22, 30);   // cool night sky
+const BG_BOTTOM:  (u8, u8, u8) = (52, 30, 17);   // warm ember at the base
+const SURFACE:    u32 = rgb(52, 44, 38);         // raised warm-dark panels
+const SURFACE_HI: u32 = rgb(74, 62, 52);         // hover
+const TEXT:       u32 = rgb(240, 231, 217);      // warm cream
+const TEXT_MUTED: u32 = rgb(150, 138, 124);      // secondary
+const EMBER:      u32 = rgb(230, 126, 58);       // primary amber accent
+const EMBER_HI:   u32 = rgb(255, 160, 84);       // brighter amber (knobs/hover)
+const INK:        u32 = rgb(28, 20, 14);         // dark text on amber
+const TRACK:      u32 = rgb(58, 50, 44);         // slider groove
+const TRACK_FILL_OFF: u32 = rgb(96, 82, 68);     // filled groove when locked
+const KNOB_OFF:   u32 = rgb(120, 110, 100);      // knob when locked
+const RING_IDLE:  u32 = rgb(74, 64, 56);         // swatch ring, inactive
 
-// The red-mode swatches. Their ids run in mode-index order from ID_SWATCH_BASE,
-// so `id - ID_SWATCH_BASE` is exactly the RedMode index the swatch stands for
-// (0 off, 1 monochrome, 2 pure, 3 amber).
-const ID_SWATCH_BASE: usize = 120;
-const SWATCH_COUNT:   usize = 4;
-const SWATCH_LABELS:  [&str; SWATCH_COUNT] = ["Off", "Red", "Pure", "Amber"];
-// Fill colors as Windows COLORREF (0x00BBGGRR): a neutral grey for off, then a
-// readable red, a pure red, and a warm amber to match the modes themselves.
-const SWATCH_COLORS:  [u32; SWATCH_COUNT] = [0x0096_9696, 0x002D_2DC8, 0x0000_00EB, 0x0014_96FF];
+// The red-mode swatches, in RedMode-index order (0 off, 1 mono, 2 pure, 3 amber).
+const SWATCH_LABELS: [&str; 4] = ["Off", "Red", "Pure", "Amber"];
+const SWATCH_COLORS: [u32; 4] = [rgb(120, 120, 120), rgb(200, 60, 55), rgb(235, 32, 32), rgb(255, 150, 40)];
 
-// Slider ranges. Warmth spans from a deep candle amber up past neutral to a cool
-// cast; the color math backing it is valid well beyond this either way.
-const WARMTH_MIN:  i32 = 1000;
-const WARMTH_MAX:  i32 = 10000;
-const BRIGHT_MIN:  i32 = 1;
-const BRIGHT_MAX:  i32 = 100;
+// Slider ranges.
+const WARMTH_MIN: i32 = 1000;
+const WARMTH_MAX: i32 = 10000;
+const BRIGHT_MIN: i32 = 1;
+const BRIGHT_MAX: i32 = 100;
+
+// ── Fixed card geometry ──────────────────────────────────────────────────────
+const W: i32 = 440;
+const H: i32 = 410;
+const TRACK_L: i32 = 24;
+const TRACK_R: i32 = 416;
+const TRACK_W: i32 = TRACK_R - TRACK_L;
+const WARMTH_CY: i32 = 176;
+const BRIGHT_CY: i32 = 242;
+
+// Hit-test / hover ids.
+const HIT_NONE: u8 = 0;
+const HIT_CLOSE: u8 = 1;
+const HIT_HEADER: u8 = 2;
+const HIT_SEG_DAY: u8 = 3;
+const HIT_SEG_CONST: u8 = 4;
+const HIT_WARMTH: u8 = 5;
+const HIT_BRIGHT: u8 = 6;
+const HIT_SAVE: u8 = 7;
+const HIT_CANCEL: u8 = 8;
+const HIT_SWATCH0: u8 = 10; // + index
 
 struct State {
-    sw: HWND,              // warmth slider
-    sb: HWND,              // brightness slider
-    vw: HWND,              // warmth value label
-    vb: HWND,              // brightness value label
-    rb_follow: HWND,       // radio: day cycle
-    rb_hold: HWND,         // radio: constant
-    swatches: [HWND; SWATCH_COUNT], // red-mode swatch buttons
-    active_mode: usize,    // which red mode index is currently on (for the ring)
-    restore: ScreenTarget, // screen values at open time, put back on cancel
+    day_cycle: bool,
+    warmth: i32,
+    bright: i32,
+    active_mode: usize,
+    drag: u8,     // HIT_WARMTH / HIT_BRIGHT while dragging, else HIT_NONE
+    hovered: u8,
+    f_title: Handle,
+    f_label: Handle,
+    f_value: Handle,
+    f_small: Handle,
+    restore: ScreenTarget,
     saved: bool,
 }
 
@@ -121,15 +145,19 @@ struct CreateStructW {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct Rect { left: i32, top: i32, right: i32, bottom: i32 }
 
-#[repr(C)]
-struct MonitorInfo {
-    cb_size:    u32,
-    rc_monitor: Rect,
-    rc_work:    Rect,
-    dw_flags:   u32,
+impl Rect {
+    fn contains(&self, x: i32, y: i32) -> bool {
+        x >= self.left && x < self.right && y >= self.top && y < self.bottom
+    }
 }
+
+fn rect(l: i32, t: i32, r: i32, b: i32) -> Rect { Rect { left: l, top: t, right: r, bottom: b } }
+
+#[repr(C)]
+struct MonitorInfo { cb_size: u32, rc_monitor: Rect, rc_work: Rect, dw_flags: u32 }
 
 #[repr(C)]
 struct Msg {
@@ -144,14 +172,16 @@ struct SystemTime {
 }
 
 #[repr(C)]
-struct InitCCEx { dw_size: u32, dw_icc: u32 }
-
-/// Matches the Windows DRAWITEMSTRUCT, handed to us for each owner-drawn swatch.
-#[repr(C)]
-struct DrawItem {
-    ctl_type: u32, ctl_id: u32, item_id: u32, item_action: u32, item_state: u32,
-    hwnd_item: HWND, h_dc: Handle, rc_item: Rect, item_data: usize,
+struct PaintStruct {
+    hdc: Handle, erase: BOOL, rc: Rect,
+    restore: BOOL, inc_update: BOOL, reserved: [u8; 32],
 }
+
+#[repr(C)]
+struct TriVertex { x: i32, y: i32, red: u16, green: u16, blue: u16, alpha: u16 }
+
+#[repr(C)]
+struct GradientRect { upper_left: u32, lower_right: u32 }
 
 #[link(name = "user32")]
 #[allow(clashing_extern_declarations)]
@@ -163,8 +193,7 @@ extern "system" {
         parent: HWND, menu: HMENU, inst: HINS, param: *mut c_void,
     ) -> HWND;
     fn ShowWindow(hwnd: HWND, cmd: i32) -> BOOL;
-    fn EnableWindow(hwnd: HWND, enable: BOOL) -> BOOL;
-    fn UpdateWindow(hwnd: HWND) -> BOOL;
+    fn SetForegroundWindow(hwnd: HWND) -> BOOL;
     fn DefWindowProcW(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT;
     fn GetMessageW(msg: *mut Msg, hwnd: HWND, min: u32, max: u32) -> BOOL;
     fn TranslateMessage(msg: *const Msg) -> BOOL;
@@ -174,13 +203,17 @@ extern "system" {
     fn SetWindowLongPtrW(hwnd: HWND, index: i32, value: isize) -> isize;
     fn GetWindowLongPtrW(hwnd: HWND, index: i32) -> isize;
     fn SendMessageW(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT;
-    fn SetWindowTextW(hwnd: HWND, text: *const u16) -> BOOL;
-    fn AdjustWindowRectEx(rc: *mut Rect, style: u32, menu: BOOL, ex: u32) -> BOOL;
     fn MonitorFromWindow(hwnd: HWND, flags: u32) -> Handle;
     fn GetMonitorInfoW(monitor: Handle, info: *mut MonitorInfo) -> BOOL;
     fn SetWindowPos(hwnd: HWND, after: HWND, x: i32, y: i32, w: i32, h: i32, flags: u32) -> BOOL;
     fn InvalidateRect(hwnd: HWND, rect: *const Rect, erase: BOOL) -> BOOL;
+    fn BeginPaint(hwnd: HWND, ps: *mut PaintStruct) -> Handle;
+    fn EndPaint(hwnd: HWND, ps: *const PaintStruct) -> BOOL;
     fn FillRect(dc: Handle, rc: *const Rect, brush: Handle) -> i32;
+    fn SetCapture(hwnd: HWND) -> HWND;
+    fn ReleaseCapture() -> BOOL;
+    fn SetWindowRgn(hwnd: HWND, rgn: Handle, redraw: BOOL) -> i32;
+    fn DrawTextW(dc: Handle, text: *const u16, count: i32, rc: *mut Rect, format: u32) -> i32;
 }
 
 #[link(name = "gdi32")]
@@ -188,9 +221,29 @@ extern "system" {
     fn GetStockObject(obj: i32) -> Handle;
     fn CreateSolidBrush(color: u32) -> Handle;
     fn CreatePen(style: i32, width: i32, color: u32) -> Handle;
+    fn CreateFontW(
+        h: i32, w: i32, esc: i32, orient: i32, weight: i32,
+        italic: u32, underline: u32, strike: u32, charset: u32,
+        out_prec: u32, clip_prec: u32, quality: u32, pitch: u32, face: *const u16,
+    ) -> Handle;
+    fn RoundRect(dc: Handle, l: i32, t: i32, r: i32, b: i32, ew: i32, eh: i32) -> BOOL;
     fn Ellipse(dc: Handle, l: i32, t: i32, r: i32, b: i32) -> BOOL;
     fn SelectObject(dc: Handle, obj: Handle) -> Handle;
     fn DeleteObject(obj: Handle) -> BOOL;
+    fn CreateCompatibleDC(dc: Handle) -> Handle;
+    fn CreateCompatibleBitmap(dc: Handle, w: i32, h: i32) -> Handle;
+    fn BitBlt(dst: Handle, x: i32, y: i32, w: i32, h: i32, src: Handle, sx: i32, sy: i32, rop: u32) -> BOOL;
+    fn DeleteDC(dc: Handle) -> BOOL;
+    fn SetBkMode(dc: Handle, mode: i32) -> i32;
+    fn SetTextColor(dc: Handle, color: u32) -> u32;
+    fn CreateRoundRectRgn(l: i32, t: i32, r: i32, b: i32, ew: i32, eh: i32) -> Handle;
+    fn MoveToEx(dc: Handle, x: i32, y: i32, prev: *mut c_void) -> BOOL;
+    fn LineTo(dc: Handle, x: i32, y: i32) -> BOOL;
+}
+
+#[link(name = "msimg32")]
+extern "system" {
+    fn GradientFill(dc: Handle, vertex: *const TriVertex, n_vertex: u32, mesh: *const c_void, n_mesh: u32, mode: u32) -> BOOL;
 }
 
 #[link(name = "kernel32")]
@@ -199,73 +252,58 @@ extern "system" {
     fn GetLocalTime(t: *mut SystemTime);
 }
 
-#[link(name = "comctl32")]
-extern "system" {
-    fn InitCommonControlsEx(icc: *const InitCCEx) -> BOOL;
-}
-
 pub fn open() {
     let config = Config::load();
-    let hour   = local_hour();
-    let target = target_at(&config.warmth, &config.brightness, hour);
-    let warmth_k    = target.warmth_kelvin.clamp(WARMTH_MIN as f32, WARMTH_MAX as f32) as i32;
-    let bright_pct  = (target.brightness * 100.0).clamp(BRIGHT_MIN as f32, BRIGHT_MAX as f32) as i32;
-    // A curve with more than one point is a real day cycle; a single point is a
-    // held-steady setting. That is how we know which mode to open in.
-    let following   = (config.warmth.points().len() > 1) as i32;
+    let target = target_at(&config.warmth, &config.brightness, local_hour());
+    let warmth = (target.warmth_kelvin as i32).clamp(WARMTH_MIN, WARMTH_MAX);
+    let bright = (target.brightness * 100.0) as i32;
+    let bright = bright.clamp(BRIGHT_MIN, BRIGHT_MAX);
+    // A multi-point curve is a live day cycle; a single point is a held constant.
+    let day_cycle = (config.warmth.points().len() > 1) as i32;
 
     unsafe {
-        InitCommonControlsEx(&InitCCEx {
-            dw_size: mem::size_of::<InitCCEx>() as u32,
-            dw_icc: ICC_BAR_CLASSES,
-        });
-
         let inst  = GetModuleHandleW(std::ptr::null());
         let class = wide("CinderSettings");
 
-        let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
         RegisterClassExW(&WndClassExW {
             cb_size: mem::size_of::<WndClassExW>() as u32,
-            style: 0,
+            style: CS_DROPSHADOW,
             lpfn_wnd_proc: wnd_proc,
             cb_cls_extra: 0, cb_wnd_extra: 0,
             h_instance: inst,
             h_icon: std::ptr::null_mut(),
             h_cursor: std::ptr::null_mut(),
-            hbr_background: 6 as Handle, // COLOR_WINDOW + 1
+            hbr_background: std::ptr::null_mut(), // we paint every pixel ourselves
             lpsz_menu_name: std::ptr::null(),
             lpsz_class_name: class.as_ptr(),
             h_icon_sm: std::ptr::null_mut(),
         });
 
-        // Size the window to a fixed 460×360 client area (room for the swatch row).
-        let mut rc = Rect { left: 0, top: 0, right: 460, bottom: 360 };
-        AdjustWindowRectEx(&mut rc, style, 0, 0);
-        let (ww, wh) = (rc.right - rc.left, rc.bottom - rc.top);
-
-        // Pass the initial slider values through lpParam; WM_CREATE reads and frees them.
-        let init = Box::into_raw(Box::new([warmth_k, bright_pct, following]));
-        // Create at the default position; we will center it on the right monitor right after.
+        // Pass the opening values through lpParam; WM_CREATE reads and frees them.
+        let init = Box::into_raw(Box::new([warmth, bright, day_cycle]));
         let hwnd = CreateWindowExW(
-            0, class.as_ptr(),
-            wide("Cindershift Settings").as_ptr(),
-            style, i32::MIN, i32::MIN, ww, wh,
+            WS_EX_TOOLWINDOW, class.as_ptr(),
+            wide("Cindershift").as_ptr(),
+            WS_POPUP, i32::MIN, i32::MIN, W, H,
             std::ptr::null_mut(), std::ptr::null_mut(), inst,
             init as *mut c_void,
         );
-        drop(Box::from_raw(init)); // WM_CREATE has already read this by now
+        drop(Box::from_raw(init));
 
-        // Center on the monitor Windows chose for us (nearest to the foreground window).
+        // Rounded corners for the whole card.
+        SetWindowRgn(hwnd, CreateRoundRectRgn(0, 0, W + 1, H + 1, 22, 22), 1);
+
+        // Center on the monitor nearest the foreground window.
         let monitor = MonitorFromWindow(hwnd, 2); // MONITOR_DEFAULTTONEAREST
         let mut mi: MonitorInfo = mem::zeroed();
         mi.cb_size = mem::size_of::<MonitorInfo>() as u32;
         GetMonitorInfoW(monitor, &mut mi);
-        let cx = (mi.rc_work.left + mi.rc_work.right  - ww) / 2;
-        let cy = (mi.rc_work.top  + mi.rc_work.bottom - wh) / 2;
+        let cx = (mi.rc_work.left + mi.rc_work.right  - W) / 2;
+        let cy = (mi.rc_work.top  + mi.rc_work.bottom - H) / 2;
         SetWindowPos(hwnd, std::ptr::null_mut(), cx, cy, 0, 0, 0x0001 | 0x0004);
 
-        ShowWindow(hwnd, 1);
-        UpdateWindow(hwnd);
+        ShowWindow(hwnd, SW_SHOW);
+        SetForegroundWindow(hwnd);
 
         let mut msg: Msg = mem::zeroed();
         while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
@@ -277,229 +315,47 @@ pub fn open() {
 
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
-        WM_CREATE   => on_create(hwnd, lp),
-        WM_HSCROLL  => { apply_preview(hwnd); 0 }
-        WM_DRAWITEM => { on_draw_item(hwnd, lp); 1 }
-        WM_COMMAND  => on_command(hwnd, wp & 0xFFFF),
-        WM_CLOSE    => { DestroyWindow(hwnd); 0 }
-        WM_DESTROY  => on_destroy(hwnd),
-        _           => DefWindowProcW(hwnd, msg, wp, lp),
+        WM_CREATE      => on_create(hwnd, lp),
+        WM_ERASEBKGND  => 1, // handled: WM_PAINT fills every pixel of the card
+        WM_PAINT       => { on_paint(hwnd); 0 }
+        WM_LBUTTONDOWN => { on_lbutton_down(hwnd, lp); 0 }
+        WM_MOUSEMOVE   => { on_mouse_move(hwnd, lp); 0 }
+        WM_LBUTTONUP   => { on_lbutton_up(hwnd); 0 }
+        WM_CLOSE       => { DestroyWindow(hwnd); 0 }
+        WM_DESTROY     => on_destroy(hwnd),
+        _              => DefWindowProcW(hwnd, msg, wp, lp),
     }
 }
 
 unsafe fn on_create(hwnd: HWND, lp: LPARAM) -> LRESULT {
     let cs   = &*(lp as *const CreateStructW);
     let init = &*(cs.lp_create_params as *const [i32; 3]);
-    let warmth_k   = init[0];
-    let bright_pct = init[1];
-    let following  = init[2] != 0;
 
-    let inst  = GetModuleHandleW(std::ptr::null());
-    let font  = GetStockObject(DEFAULT_GUI_FONT);
-    let child = WS_CHILD | WS_VISIBLE;
-    let mk    = |id: usize| id as isize as HMENU;
+    let mkfont = |h: i32, weight: i32| CreateFontW(
+        h, 0, 0, 0, weight, 0, 0, 0,
+        DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, wide("Segoe UI").as_ptr(),
+    );
 
-    let sc  = wide("Static");
-    let btc = wide("Button");
-    let tbc = wide("msctls_trackbar32");
-
-    // Helper: create a static text label with the GUI font applied.
-    macro_rules! lbl {
-        ($text:expr, $x:expr, $y:expr, $w:expr, $h:expr) => {{
-            let h = CreateWindowExW(0, sc.as_ptr(), wide($text).as_ptr(),
-                child, $x, $y, $w, $h, hwnd, std::ptr::null_mut(), inst, std::ptr::null_mut());
-            SendMessageW(h, WM_SETFONT, font as usize, 1);
-        }};
-    }
-    // Helper: create a right-aligned value label.
-    macro_rules! val {
-        ($id:expr, $x:expr, $y:expr, $w:expr, $h:expr) => {{
-            let h = CreateWindowExW(0, sc.as_ptr(), std::ptr::null(),
-                child | SS_RIGHT, $x, $y, $w, $h, hwnd, mk($id), inst, std::ptr::null_mut());
-            SendMessageW(h, WM_SETFONT, font as usize, 1);
-            h
-        }};
-    }
-    // Helper: create a horizontal trackbar.
-    macro_rules! slider {
-        ($id:expr, $x:expr, $y:expr, $w:expr) => {
-            CreateWindowExW(0, tbc.as_ptr(), std::ptr::null(),
-                child | WS_TABSTOP | TBS_AUTOTICKS,
-                $x, $y, $w, 32, hwnd, mk($id), inst, std::ptr::null_mut())
-        };
-    }
-    // Helper: create a push button.
-    macro_rules! btn {
-        ($id:expr, $text:expr, $x:expr, $y:expr, $w:expr) => {{
-            let h = CreateWindowExW(0, btc.as_ptr(), wide($text).as_ptr(),
-                child | WS_TABSTOP, $x, $y, $w, 28, hwnd, mk($id), inst, std::ptr::null_mut());
-            SendMessageW(h, WM_SETFONT, font as usize, 1);
-        }};
-    }
-
-    // ── Mode: follow the day cycle, or hold steady ──────────────────────────────
-    // Two radios. "Day cycle" leaves the day curve in charge and greys the warmth
-    // and brightness sliders; "Constant" flattens the day to whatever the sliders
-    // say. WS_GROUP on the first one makes them an auto-managed radio pair.
-    let rb_follow = CreateWindowExW(0, btc.as_ptr(), wide("Day cycle").as_ptr(),
-        child | WS_TABSTOP | WS_GROUP | BS_AUTORADIOBUTTON,
-        20, 18, 200, 22, hwnd, mk(ID_RB_FOLLOW), inst, std::ptr::null_mut());
-    SendMessageW(rb_follow, WM_SETFONT, font as usize, 1);
-    let rb_hold = CreateWindowExW(0, btc.as_ptr(), wide("Constant").as_ptr(),
-        child | WS_TABSTOP | BS_AUTORADIOBUTTON,
-        240, 18, 180, 22, hwnd, mk(ID_RB_HOLD), inst, std::ptr::null_mut());
-    SendMessageW(rb_hold, WM_SETFONT, font as usize, 1);
-    SendMessageW(if following { rb_follow } else { rb_hold }, BM_SETCHECK, BST_CHECKED, 0);
-
-    // ── Warmth ────────────────────────────────────────────────────────────────
-    lbl!("Warmth", 20, 60, 200, 20);
-    let vw = val!(ID_VW, 340, 60, 100, 20);
-    let sw = slider!(ID_SW, 20, 87, 420);
-    SendMessageW(sw, TBM_SETRANGE, 1,
-        WARMTH_MIN as LPARAM | ((WARMTH_MAX as LPARAM) << 16));
-    SendMessageW(sw, TBM_SETPOS, 1, warmth_k as LPARAM);
-    SendMessageW(sw, TBM_SETLINESIZE, 0, 100);
-    SendMessageW(sw, TBM_SETPAGESIZE, 0, 500);
-
-    // ── Brightness ────────────────────────────────────────────────────────────
-    lbl!("Brightness", 20, 140, 200, 20);
-    let vb = val!(ID_VB, 340, 140, 100, 20);
-    let sb = slider!(ID_SB, 20, 167, 420);
-    SendMessageW(sb, TBM_SETRANGE, 1,
-        BRIGHT_MIN as LPARAM | ((BRIGHT_MAX as LPARAM) << 16));
-    SendMessageW(sb, TBM_SETPOS, 1, bright_pct as LPARAM);
-    SendMessageW(sb, TBM_SETLINESIZE, 0, 1);
-    SendMessageW(sb, TBM_SETPAGESIZE, 0, 10);
-
-    // Warmth and brightness are the day curve's job when following it, so grey
-    // them out; the cursor slider stays live because the cursor is independent.
-    if following {
-        EnableWindow(sw, 0);
-        EnableWindow(sb, 0);
-    }
-
-    // ── Red mode swatches ───────────────────────────────────────────────────────
-    // One owner-drawn circle per red mode. Clicking one turns that mode on in the
-    // running app, so the keyboard shortcut is not the only way in. The active one
-    // gets a ring; we learn which that is by asking the running app.
-    lbl!("Red mode", 20, 210, 200, 20);
-    let active_mode = crate::runtime::current_red_mode();
-    let mut swatches = [std::ptr::null_mut(); SWATCH_COUNT];
-    for (i, slot) in swatches.iter_mut().enumerate() {
-        let x = 40 + i as i32 * 100;
-        *slot = CreateWindowExW(0, btc.as_ptr(), std::ptr::null(),
-            child | WS_TABSTOP | BS_OWNERDRAW,
-            x, 238, 44, 44, hwnd, mk(ID_SWATCH_BASE + i), inst, std::ptr::null_mut());
-        // A centered caption beneath each circle.
-        let l = CreateWindowExW(0, sc.as_ptr(), wide(SWATCH_LABELS[i]).as_ptr(),
-            child | SS_CENTER, x - 8, 286, 60, 18, hwnd, std::ptr::null_mut(), inst, std::ptr::null_mut());
-        SendMessageW(l, WM_SETFONT, font as usize, 1);
-    }
-
-    // ── Buttons ───────────────────────────────────────────────────────────────
-    btn!(ID_SAVE,   "Save",   280, 320, 75);
-    btn!(ID_CANCEL, "Cancel", 363, 320, 77);
-
-    SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(Box::new(State {
-        sw, sb, vw, vb, rb_follow, rb_hold, swatches, active_mode,
+    let state = Box::new(State {
+        day_cycle: init[2] != 0,
+        warmth: init[0],
+        bright: init[1],
+        active_mode: crate::runtime::current_red_mode(),
+        drag: HIT_NONE,
+        hovered: HIT_NONE,
+        f_title: mkfont(-22, 600),
+        f_label: mkfont(-16, 500),
+        f_value: mkfont(-16, 600),
+        f_small: mkfont(-13, 400),
         restore: ScreenTarget {
-            warmth_kelvin: warmth_k as f32,
-            brightness: bright_pct as f32 / 100.0,
+            warmth_kelvin: init[0] as f32,
+            brightness: init[1] as f32 / 100.0,
         },
         saved: false,
-    })) as isize);
+    });
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(state) as isize);
 
-    apply_preview(hwnd);
-    0
-}
-
-/// Paint one red-mode swatch: a filled circle in its color, ringed darker when it
-/// is the mode currently on. Corners are cleared to the window color first so the
-/// owner-drawn button has no leftover background.
-unsafe fn on_draw_item(hwnd: HWND, lp: LPARAM) {
-    let di = &*(lp as *const DrawItem);
-    let index = (di.ctl_id as usize).wrapping_sub(ID_SWATCH_BASE);
-    if index >= SWATCH_COUNT {
-        return;
-    }
-    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const State;
-    let active = if ptr.is_null() { usize::MAX } else { (*ptr).active_mode };
-
-    FillRect(di.h_dc, &di.rc_item, GetStockObject(WHITE_BRUSH));
-
-    let rc = &di.rc_item;
-    let (l, t, r, b) = (rc.left + 4, rc.top + 4, rc.right - 4, rc.bottom - 4);
-    let brush = CreateSolidBrush(SWATCH_COLORS[index]);
-    let (pen_w, pen_c) = if active == index { (3, 0x0020_2020) } else { (1, 0x00A0_A0A0) };
-    let pen = CreatePen(PS_SOLID, pen_w, pen_c);
-    let old_brush = SelectObject(di.h_dc, brush);
-    let old_pen = SelectObject(di.h_dc, pen);
-    Ellipse(di.h_dc, l, t, r, b);
-    SelectObject(di.h_dc, old_brush);
-    SelectObject(di.h_dc, old_pen);
-    DeleteObject(brush);
-    DeleteObject(pen);
-}
-
-unsafe fn on_command(hwnd: HWND, id: usize) -> LRESULT {
-    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut State;
-    if ptr.is_null() { return 0; }
-    let state = &mut *ptr;
-
-    // A red-mode swatch: tell the running app to switch, remember which is active,
-    // and repaint the swatches so the ring moves to the one just picked.
-    if id >= ID_SWATCH_BASE && id < ID_SWATCH_BASE + SWATCH_COUNT {
-        let index = id - ID_SWATCH_BASE;
-        crate::runtime::request_red_mode(index);
-        state.active_mode = index;
-        for &sw in &state.swatches {
-            InvalidateRect(sw, std::ptr::null(), 1);
-        }
-        return 0;
-    }
-
-    match id {
-        // Switching modes greys or wakes the warmth/brightness sliders. When
-        // following, snap them to the day curve's value for the current time so
-        // the preview and labels match what the running app will actually show.
-        ID_RB_FOLLOW => {
-            EnableWindow(state.sw, 0);
-            EnableWindow(state.sb, 0);
-            let defaults = Config::default();
-            let t = target_at(&defaults.warmth, &defaults.brightness, local_hour());
-            let warmth_k = t.warmth_kelvin.clamp(WARMTH_MIN as f32, WARMTH_MAX as f32) as i32;
-            let bright_pct = (t.brightness * 100.0).clamp(BRIGHT_MIN as f32, BRIGHT_MAX as f32) as i32;
-            SendMessageW(state.sw, TBM_SETPOS, 1, warmth_k as LPARAM);
-            SendMessageW(state.sb, TBM_SETPOS, 1, bright_pct as LPARAM);
-            apply_preview(hwnd);
-        }
-        ID_RB_HOLD => {
-            EnableWindow(state.sw, 1);
-            EnableWindow(state.sb, 1);
-            apply_preview(hwnd);
-        }
-        ID_SAVE => {
-            let following = SendMessageW(state.rb_follow, BM_GETCHECK, 0, 0) as usize == BST_CHECKED;
-            state.saved = true;
-            let mut config = Config::load();
-            if following {
-                // Day cycle: restore the built-in multi-point day curve so the
-                // cycle runs, rather than flattening it to a single held value.
-                let defaults = Config::default();
-                config.warmth     = defaults.warmth;
-                config.brightness = defaults.brightness;
-            } else {
-                let warmth = SendMessageW(state.sw, TBM_GETPOS, 0, 0) as f32;
-                let bright = SendMessageW(state.sb, TBM_GETPOS, 0, 0) as f32 / 100.0;
-                config.warmth     = Curve::new(vec![(0.0, warmth)]);
-                config.brightness = Curve::new(vec![(0.0, bright)]);
-            }
-            config.save();
-            DestroyWindow(hwnd);
-        }
-        ID_CANCEL => { DestroyWindow(hwnd); }
-        _ => {}
-    }
+    push_preview(hwnd);
     0
 }
 
@@ -510,28 +366,343 @@ unsafe fn on_destroy(hwnd: HWND) -> LRESULT {
         if !state.saved {
             crate::display::preview(state.restore);
         }
+        for f in [state.f_title, state.f_label, state.f_value, state.f_small] {
+            DeleteObject(f);
+        }
     }
     PostQuitMessage(0);
     0
 }
 
-/// Read the sliders, update the value labels next to them, and push the current
-/// warmth + brightness to the screen so the preview is always live.
-unsafe fn apply_preview(hwnd: HWND) {
+// ── Layout ───────────────────────────────────────────────────────────────────
+fn r_close()  -> Rect { rect(W - 42, 14, W - 16, 40) }
+fn r_seg_day()   -> Rect { rect(24, 62, 220, 96) }
+fn r_seg_const() -> Rect { rect(220, 62, 416, 96) }
+fn r_warmth_row() -> Rect { rect(24, WARMTH_CY - 18, 416, WARMTH_CY + 18) }
+fn r_bright_row() -> Rect { rect(24, BRIGHT_CY - 18, 416, BRIGHT_CY + 18) }
+fn r_swatch(i: i32) -> Rect { let cx = 24 + 98 * i + 49; rect(cx - 20, 296, cx + 20, 336) }
+fn r_save()   -> Rect { rect(196, 366, 300, 398) }
+fn r_cancel() -> Rect { rect(312, 366, 416, 398) }
+fn r_header() -> Rect { rect(0, 0, W, 52) }
+
+fn hit_test(x: i32, y: i32, day_cycle: bool) -> u8 {
+    if r_close().contains(x, y) { return HIT_CLOSE; }
+    for i in 0..4 {
+        if r_swatch(i).contains(x, y) { return HIT_SWATCH0 + i as u8; }
+    }
+    if r_seg_day().contains(x, y) { return HIT_SEG_DAY; }
+    if r_seg_const().contains(x, y) { return HIT_SEG_CONST; }
+    if r_save().contains(x, y) { return HIT_SAVE; }
+    if r_cancel().contains(x, y) { return HIT_CANCEL; }
+    if !day_cycle && r_warmth_row().contains(x, y) { return HIT_WARMTH; }
+    if !day_cycle && r_bright_row().contains(x, y) { return HIT_BRIGHT; }
+    if r_header().contains(x, y) { return HIT_HEADER; }
+    HIT_NONE
+}
+
+fn knob_x(value: i32, min: i32, max: i32) -> i32 {
+    let t = (value - min) as f32 / (max - min) as f32;
+    TRACK_L + (t.clamp(0.0, 1.0) * TRACK_W as f32) as i32
+}
+
+fn value_from_x(x: i32, min: i32, max: i32) -> i32 {
+    let t = ((x - TRACK_L) as f32 / TRACK_W as f32).clamp(0.0, 1.0);
+    (min as f32 + t * (max - min) as f32).round() as i32
+}
+
+// ── Input ────────────────────────────────────────────────────────────────────
+unsafe fn on_lbutton_down(hwnd: HWND, lp: LPARAM) {
+    let (x, y) = lparam_xy(lp);
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut State;
+    if ptr.is_null() { return; }
+    let state = &mut *ptr;
+
+    match hit_test(x, y, state.day_cycle) {
+        HIT_CLOSE => { DestroyWindow(hwnd); }
+        HIT_HEADER => {
+            // Let the user drag the frameless card by its header.
+            ReleaseCapture();
+            SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+        }
+        HIT_SEG_DAY => {
+            if !state.day_cycle {
+                state.day_cycle = true;
+                let d = Config::default();
+                let t = target_at(&d.warmth, &d.brightness, local_hour());
+                state.warmth = (t.warmth_kelvin as i32).clamp(WARMTH_MIN, WARMTH_MAX);
+                state.bright = (t.brightness * 100.0) as i32;
+                state.bright = state.bright.clamp(BRIGHT_MIN, BRIGHT_MAX);
+                push_preview(hwnd);
+                repaint(hwnd);
+            }
+        }
+        HIT_SEG_CONST => {
+            if state.day_cycle {
+                state.day_cycle = false;
+                push_preview(hwnd);
+                repaint(hwnd);
+            }
+        }
+        HIT_WARMTH => {
+            state.drag = HIT_WARMTH;
+            SetCapture(hwnd);
+            state.warmth = value_from_x(x, WARMTH_MIN, WARMTH_MAX);
+            push_preview(hwnd);
+            repaint(hwnd);
+        }
+        HIT_BRIGHT => {
+            state.drag = HIT_BRIGHT;
+            SetCapture(hwnd);
+            state.bright = value_from_x(x, BRIGHT_MIN, BRIGHT_MAX);
+            push_preview(hwnd);
+            repaint(hwnd);
+        }
+        HIT_SAVE => {
+            save(state);
+            DestroyWindow(hwnd);
+        }
+        HIT_CANCEL => { DestroyWindow(hwnd); }
+        h if h >= HIT_SWATCH0 && h < HIT_SWATCH0 + 4 => {
+            let index = (h - HIT_SWATCH0) as usize;
+            state.active_mode = index;
+            crate::runtime::request_red_mode(index);
+            repaint(hwnd);
+        }
+        _ => {}
+    }
+}
+
+unsafe fn on_mouse_move(hwnd: HWND, lp: LPARAM) {
+    let (x, y) = lparam_xy(lp);
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut State;
+    if ptr.is_null() { return; }
+    let state = &mut *ptr;
+
+    if state.drag == HIT_WARMTH {
+        state.warmth = value_from_x(x, WARMTH_MIN, WARMTH_MAX);
+        push_preview(hwnd);
+        repaint(hwnd);
+    } else if state.drag == HIT_BRIGHT {
+        state.bright = value_from_x(x, BRIGHT_MIN, BRIGHT_MAX);
+        push_preview(hwnd);
+        repaint(hwnd);
+    } else {
+        let h = hit_test(x, y, state.day_cycle);
+        if h != state.hovered {
+            state.hovered = h;
+            repaint(hwnd);
+        }
+    }
+}
+
+unsafe fn on_lbutton_up(hwnd: HWND) {
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut State;
+    if ptr.is_null() { return; }
+    let state = &mut *ptr;
+    if state.drag != HIT_NONE {
+        state.drag = HIT_NONE;
+        ReleaseCapture();
+    }
+}
+
+unsafe fn save(state: &mut State) {
+    let mut config = Config::load();
+    if state.day_cycle {
+        let d = Config::default();
+        config.warmth     = d.warmth;
+        config.brightness = d.brightness;
+    } else {
+        config.warmth     = Curve::new(vec![(0.0, state.warmth as f32)]);
+        config.brightness = Curve::new(vec![(0.0, state.bright as f32 / 100.0)]);
+    }
+    config.save();
+    state.saved = true;
+}
+
+/// Push the current warmth + brightness to the screen for the live preview.
+unsafe fn push_preview(hwnd: HWND) {
     let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const State;
     if ptr.is_null() { return; }
     let state = &*ptr;
-
-    let warmth = SendMessageW(state.sw, TBM_GETPOS, 0, 0) as i32;
-    let bright = SendMessageW(state.sb, TBM_GETPOS, 0, 0) as i32;
-
-    SetWindowTextW(state.vw, wide(&format!("{} K", warmth)).as_ptr());
-    SetWindowTextW(state.vb, wide(&format!("{}%", bright)).as_ptr());
-
     crate::display::preview(ScreenTarget {
-        warmth_kelvin: warmth as f32,
-        brightness: bright as f32 / 100.0,
+        warmth_kelvin: state.warmth as f32,
+        brightness: state.bright as f32 / 100.0,
     });
+}
+
+fn repaint(hwnd: HWND) {
+    unsafe { InvalidateRect(hwnd, std::ptr::null(), 0); }
+}
+
+fn lparam_xy(lp: LPARAM) -> (i32, i32) {
+    ((lp & 0xFFFF) as i16 as i32, ((lp >> 16) & 0xFFFF) as i16 as i32)
+}
+
+// ── Painting ─────────────────────────────────────────────────────────────────
+unsafe fn on_paint(hwnd: HWND) {
+    let mut ps: PaintStruct = mem::zeroed();
+    let hdc = BeginPaint(hwnd, &mut ps);
+
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const State;
+    if !ptr.is_null() {
+        // Draw into an off-screen buffer, then blit, so dragging a slider never flickers.
+        let mem_dc = CreateCompatibleDC(hdc);
+        let bmp = CreateCompatibleBitmap(hdc, W, H);
+        let old_bmp = SelectObject(mem_dc, bmp);
+        draw_card(mem_dc, &*ptr);
+        BitBlt(hdc, 0, 0, W, H, mem_dc, 0, 0, SRCCOPY);
+        SelectObject(mem_dc, old_bmp);
+        DeleteObject(bmp);
+        DeleteDC(mem_dc);
+    }
+    EndPaint(hwnd, &ps);
+}
+
+unsafe fn draw_card(dc: Handle, state: &State) {
+    // Solid base first, so the card is never bare even if the gradient is a no-op.
+    let base = CreateSolidBrush(rgb(BG_TOP.0, BG_TOP.1, BG_TOP.2));
+    FillRect(dc, &rect(0, 0, W, H), base);
+    DeleteObject(base);
+
+    // Background: night-sky to ember, top to bottom.
+    let verts = [
+        TriVertex { x: 0, y: 0, red: (BG_TOP.0 as u16) << 8, green: (BG_TOP.1 as u16) << 8, blue: (BG_TOP.2 as u16) << 8, alpha: 0 },
+        TriVertex { x: W, y: H, red: (BG_BOTTOM.0 as u16) << 8, green: (BG_BOTTOM.1 as u16) << 8, blue: (BG_BOTTOM.2 as u16) << 8, alpha: 0 },
+    ];
+    let mesh = GradientRect { upper_left: 0, lower_right: 1 };
+    GradientFill(dc, verts.as_ptr(), 2, &mesh as *const _ as *const c_void, 1, GRADIENT_FILL_RECT_V);
+
+    // Header: an ember dot, the wordmark, and a close ✕.
+    fill_circle(dc, 32, 27, 6, EMBER, EMBER, 0);
+    text(dc, "Cindershift", &rect(46, 12, 300, 42), LEFT, TEXT, state.f_title);
+    draw_close(dc, state.hovered == HIT_CLOSE);
+
+    // Segmented mode toggle.
+    draw_segments(dc, state);
+
+    // Hint line that explains the current mode.
+    let hint = if state.day_cycle {
+        "Day cycle follows the built-in curve. The sliders are locked."
+    } else {
+        "Constant holds this warmth and brightness all day."
+    };
+    text(dc, hint, &rect(24, 102, 416, 122), LEFT, TEXT_MUTED, state.f_small);
+
+    // Sliders. Their values read muted when locked by day cycle.
+    let val_color = if state.day_cycle { TEXT_MUTED } else { EMBER };
+    text(dc, "Warmth", &rect(24, WARMTH_CY - 42, 220, WARMTH_CY - 22), LEFT, TEXT, state.f_label);
+    text(dc, &format!("{} K", state.warmth), &rect(200, WARMTH_CY - 42, 416, WARMTH_CY - 22), RIGHT, val_color, state.f_value);
+    draw_slider(dc, WARMTH_CY, state.warmth, WARMTH_MIN, WARMTH_MAX, state.day_cycle);
+
+    text(dc, "Brightness", &rect(24, BRIGHT_CY - 42, 220, BRIGHT_CY - 22), LEFT, TEXT, state.f_label);
+    text(dc, &format!("{}%", state.bright), &rect(200, BRIGHT_CY - 42, 416, BRIGHT_CY - 22), RIGHT, val_color, state.f_value);
+    draw_slider(dc, BRIGHT_CY, state.bright, BRIGHT_MIN, BRIGHT_MAX, state.day_cycle);
+
+    // Red-mode swatches.
+    text(dc, "Red mode", &rect(24, 270, 220, 290), LEFT, TEXT, state.f_label);
+    for i in 0..4 {
+        let rc = r_swatch(i);
+        let cx = (rc.left + rc.right) / 2;
+        let cy = (rc.top + rc.bottom) / 2;
+        let active = state.active_mode == i as usize;
+        let hover = state.hovered == HIT_SWATCH0 + i as u8;
+        let (ring, ring_w) = if active { (EMBER_HI, 3) } else if hover { (SURFACE_HI, 2) } else { (RING_IDLE, 2) };
+        fill_circle(dc, cx, cy, 18, SWATCH_COLORS[i as usize], ring, ring_w);
+        let caption = if active { TEXT } else { TEXT_MUTED };
+        text(dc, SWATCH_LABELS[i as usize], &rect(rc.left - 12, 338, rc.right + 12, 358), CENTER, caption, state.f_small);
+    }
+
+    // Buttons.
+    let save = r_save();
+    solid_round(dc, &save, 9, if state.hovered == HIT_SAVE { EMBER_HI } else { EMBER });
+    text(dc, "Save", &save, CENTER, INK, state.f_value);
+
+    let cancel = r_cancel();
+    if state.hovered == HIT_CANCEL {
+        solid_round(dc, &cancel, 9, SURFACE);
+    }
+    outline_round(dc, &cancel, 9, SURFACE_HI, 1);
+    text(dc, "Cancel", &cancel, CENTER, TEXT, state.f_label);
+}
+
+unsafe fn draw_segments(dc: Handle, state: &State) {
+    let pill = rect(24, 62, 416, 96);
+    solid_round(dc, &pill, 17, SURFACE);
+    let active = if state.day_cycle { r_seg_day() } else { r_seg_const() };
+    let inset = rect(active.left + 3, active.top + 3, active.right - 3, active.bottom - 3);
+    solid_round(dc, &inset, 14, EMBER);
+
+    let day_color = if state.day_cycle { INK } else { TEXT_MUTED };
+    let const_color = if state.day_cycle { TEXT_MUTED } else { INK };
+    text(dc, "Day cycle", &r_seg_day(), CENTER, day_color, state.f_value);
+    text(dc, "Constant", &r_seg_const(), CENTER, const_color, state.f_value);
+}
+
+unsafe fn draw_slider(dc: Handle, cy: i32, value: i32, min: i32, max: i32, locked: bool) {
+    let groove = rect(TRACK_L, cy - 3, TRACK_R, cy + 3);
+    solid_round(dc, &groove, 3, TRACK);
+
+    let kx = knob_x(value, min, max);
+    if kx > TRACK_L + 3 {
+        let fill = rect(TRACK_L, cy - 3, kx, cy + 3);
+        solid_round(dc, &fill, 3, if locked { TRACK_FILL_OFF } else { EMBER });
+    }
+    let (knob, ring) = if locked { (KNOB_OFF, TRACK) } else { (EMBER_HI, EMBER) };
+    fill_circle(dc, kx, cy, 10, knob, ring, 2);
+}
+
+unsafe fn draw_close(dc: Handle, hover: bool) {
+    let rc = r_close();
+    let color = if hover { EMBER } else { TEXT_MUTED };
+    let pen = CreatePen(0, 2, color);
+    let old = SelectObject(dc, pen);
+    let (l, t, r, b) = (rc.left + 7, rc.top + 7, rc.right - 7, rc.bottom - 7);
+    MoveToEx(dc, l, t, std::ptr::null_mut()); LineTo(dc, r, b);
+    MoveToEx(dc, r, t, std::ptr::null_mut()); LineTo(dc, l, b);
+    SelectObject(dc, old);
+    DeleteObject(pen);
+}
+
+// ── Draw helpers ─────────────────────────────────────────────────────────────
+unsafe fn solid_round(dc: Handle, rc: &Rect, radius: i32, color: u32) {
+    let brush = CreateSolidBrush(color);
+    let old_pen = SelectObject(dc, GetStockObject(NULL_PEN));
+    let old_brush = SelectObject(dc, brush);
+    RoundRect(dc, rc.left, rc.top, rc.right, rc.bottom, radius, radius);
+    SelectObject(dc, old_brush);
+    SelectObject(dc, old_pen);
+    DeleteObject(brush);
+}
+
+unsafe fn outline_round(dc: Handle, rc: &Rect, radius: i32, color: u32, width: i32) {
+    let pen = CreatePen(0, width, color);
+    let old_pen = SelectObject(dc, pen);
+    let old_brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
+    RoundRect(dc, rc.left, rc.top, rc.right, rc.bottom, radius, radius);
+    SelectObject(dc, old_brush);
+    SelectObject(dc, old_pen);
+    DeleteObject(pen);
+}
+
+unsafe fn fill_circle(dc: Handle, cx: i32, cy: i32, r: i32, fill: u32, ring: u32, ring_w: i32) {
+    let pen = if ring_w > 0 { CreatePen(0, ring_w, ring) } else { GetStockObject(NULL_PEN) };
+    let brush = CreateSolidBrush(fill);
+    let old_pen = SelectObject(dc, pen);
+    let old_brush = SelectObject(dc, brush);
+    Ellipse(dc, cx - r, cy - r, cx + r, cy + r);
+    SelectObject(dc, old_brush);
+    SelectObject(dc, old_pen);
+    DeleteObject(brush);
+    if ring_w > 0 { DeleteObject(pen); }
+}
+
+unsafe fn text(dc: Handle, s: &str, rc: &Rect, flags: u32, color: u32, font: Handle) {
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, color);
+    SelectObject(dc, font);
+    let mut r = *rc;
+    let w = wide(s);
+    DrawTextW(dc, w.as_ptr(), -1, &mut r, flags);
 }
 
 fn local_hour() -> f32 {
