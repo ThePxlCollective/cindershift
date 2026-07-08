@@ -36,7 +36,7 @@ mod windows {
     use crate::config::Config;
     use crate::display::{self, Display};
     use crate::redmode::RedMode;
-    use crate::schedule::target_at;
+    use crate::schedule::{Curve, target_at};
     use std::ffi::c_void;
     use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -207,14 +207,8 @@ mod windows {
                         CURRENT_MODE.store(mode.index() as u32, Ordering::SeqCst);
                         println!("Red mode: {mode:?}");
                     }
-                    ID_BRIGHTER => {
-                        bright_trim = (bright_trim + STEP).clamp(-1.0, 1.0);
-                        apply_cycle(&mut display, &config, bright_trim);
-                    }
-                    ID_DIMMER => {
-                        bright_trim = (bright_trim - STEP).clamp(-1.0, 1.0);
-                        apply_cycle(&mut display, &config, bright_trim);
-                    }
+                    ID_BRIGHTER => nudge_brightness(&mut display, &mut config, &mut bright_trim, STEP),
+                    ID_DIMMER => nudge_brightness(&mut display, &mut config, &mut bright_trim, -STEP),
                     ID_QUIT => break,
                     _ => {}
                 },
@@ -261,6 +255,23 @@ mod windows {
         // Fold the up/down brightness nudge into the curve's brightness.
         target.brightness = (target.brightness + bright_trim).clamp(0.0, 1.0);
         display.apply(target);
+    }
+
+    /// Nudge the screen brightness from the up/down hotkeys. In Constant mode this
+    /// edits and saves the single brightness the settings slider shows, so the keys
+    /// and the slider stay in lockstep. In Day cycle mode there is no one number to
+    /// move, so it rides a runtime trim on top of the curve instead.
+    fn nudge_brightness(display: &mut Box<dyn Display>, config: &mut Config, trim: &mut f32, step: f32) {
+        if config.brightness.points().len() == 1 {
+            let current = config.brightness.points()[0].value;
+            let updated = (current + step).clamp(0.0, 1.0);
+            config.brightness = Curve::new(vec![(0.0, updated)]);
+            config.save();
+            *trim = 0.0;
+        } else {
+            *trim = (*trim + step).clamp(-1.0, 1.0);
+        }
+        apply_cycle(display, config, *trim);
     }
 
     /// The current local time as an hour from 0.0 to 24.0.
