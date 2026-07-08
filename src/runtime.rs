@@ -93,6 +93,8 @@ mod windows {
         fn RegisterHotKey(window: Handle, id: i32, modifiers: u32, key: u32) -> i32;
         fn UnregisterHotKey(window: Handle, id: i32) -> i32;
         fn GetMessageW(message: *mut Message, window: Handle, min: u32, max: u32) -> i32;
+        fn TranslateMessage(message: *const Message) -> i32;
+        fn DispatchMessageW(message: *const Message) -> isize;
         fn SetTimer(window: Handle, id: usize, elapse: u32, callback: *const c_void) -> usize;
         fn KillTimer(window: Handle, id: usize) -> i32;
     }
@@ -136,12 +138,21 @@ mod windows {
             println!("Note: one or more hotkeys were already in use by another app.");
         }
 
+        let _tray = crate::tray::Tray::install();
+
         let mut mode = RedMode::Off;
         let mut message = blank_message();
         // SAFETY: GetMessageW fills our struct and blocks until a message arrives.
-        // It returns 0 at quit and -1 on error, so the loop ends on anything but a
-        // real message.
+        // It returns 0 at WM_QUIT and -1 on error, so the loop ends on anything
+        // but a real message. TranslateMessage and DispatchMessageW are called for
+        // every message so tray window messages (WM_TRAY, WM_COMMAND) reach the
+        // tray's WndProc; they are no-ops for the thread-queue hotkey and timer
+        // messages that have no window.
         while unsafe { GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) } > 0 {
+            unsafe {
+                TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
             match message.message {
                 WM_HOTKEY => match message.w_param as i32 {
                     ID_TOGGLE => {

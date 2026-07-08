@@ -1,16 +1,302 @@
-//! The tray icon and settings window.
+//! System tray icon with a right-click menu.
 //!
-//! Cindershift lives in the system tray and stays out of the way. Opening it
-//! brings up the settings, including the daily curve editor where you drag the
-//! warmth and brightness for each part of the day and watch the preview update.
-//! This gets built out once the core loop is running; the type is here from the
-//! start so the module layout mirrors the finished app.
+//! Cindershift lives in the notification area while it runs. Right-clicking pops
+//! a small menu to open the settings curve editor or quit. Double-clicking the
+//! icon opens settings too. Dropping the Tray removes the icon cleanly.
 
-/// Placeholder for the tray icon and settings surface.
-pub struct Tray;
+use crate::ui;
+use std::ffi::c_void;
+use std::mem;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+type Handle = *mut c_void;
+type HWND = Handle;
+type HICON = Handle;
+type HMENU = Handle;
+type HINSTANCE = Handle;
+type LRESULT = isize;
+type WPARAM = usize;
+type LPARAM = isize;
+
+const WM_COMMAND: u32 = 0x0111;
+const WM_NULL: u32 = 0x0000;
+const WM_TRAY: u32 = 0x0401; // WM_USER + 1
+const WM_LBUTTONDBLCLK: u32 = 0x0203;
+const WM_RBUTTONUP: u32 = 0x0205;
+
+const NIF_MESSAGE: u32 = 0x00000001;
+const NIF_ICON: u32 = 0x00000002;
+const NIF_TIP: u32 = 0x00000004;
+const NIM_ADD: u32 = 0x00000000;
+const NIM_DELETE: u32 = 0x00000002;
+
+const MF_STRING: u32 = 0x00000000;
+const MF_SEPARATOR: u32 = 0x00000800;
+const TPM_BOTTOMALIGN: u32 = 0x0020;
+const TPM_RIGHTALIGN: u32 = 0x0008;
+
+const ID_SETTINGS: usize = 1001;
+const ID_QUIT: usize = 1002;
+const TRAY_UID: u32 = 1;
+
+static SETTINGS_OPEN: AtomicBool = AtomicBool::new(false);
+
+#[repr(C)]
+struct NotifyIconData {
+    cb_size: u32,
+    hwnd: HWND,
+    uid: u32,
+    u_flags: u32,
+    u_callback_message: u32,
+    h_icon: HICON,
+    sz_tip: [u16; 128],
+}
+
+#[repr(C)]
+struct WndClassExW {
+    cb_size: u32,
+    style: u32,
+    lpfn_wnd_proc: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT,
+    cb_cls_extra: i32,
+    cb_wnd_extra: i32,
+    h_instance: HINSTANCE,
+    h_icon: HICON,
+    h_cursor: Handle,
+    hbr_background: Handle,
+    lpsz_menu_name: *const u16,
+    lpsz_class_name: *const u16,
+    h_icon_sm: HICON,
+}
+
+#[repr(C)]
+struct Pos {
+    x: i32,
+    y: i32,
+}
+
+#[link(name = "user32")]
+extern "system" {
+    fn RegisterClassExW(cls: *const WndClassExW) -> u16;
+    fn CreateWindowExW(
+        ex_style: u32,
+        class: *const u16,
+        name: *const u16,
+        style: u32,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        parent: HWND,
+        menu: HMENU,
+        instance: HINSTANCE,
+        param: *mut c_void,
+    ) -> HWND;
+    fn DestroyWindow(hwnd: HWND) -> i32;
+    fn DefWindowProcW(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT;
+    fn PostQuitMessage(code: i32);
+    fn CreatePopupMenu() -> HMENU;
+    fn AppendMenuW(hmenu: HMENU, flags: u32, id: usize, text: *const u16) -> i32;
+    fn GetCursorPos(point: *mut Pos) -> i32;
+    fn SetForegroundWindow(hwnd: HWND) -> i32;
+    fn TrackPopupMenu(
+        hmenu: HMENU,
+        flags: u32,
+        x: i32,
+        y: i32,
+        reserved: i32,
+        hwnd: HWND,
+        rect: *const c_void,
+    ) -> i32;
+    fn PostMessageW(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> i32;
+    fn DestroyMenu(hmenu: HMENU) -> i32;
+    fn CreateIcon(
+        instance: HINSTANCE,
+        width: i32,
+        height: i32,
+        planes: u8,
+        bits_per_pixel: u8,
+        and_bits: *const u8,
+        xor_bits: *const u8,
+    ) -> HICON;
+    fn DestroyIcon(icon: HICON) -> i32;
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetModuleHandleW(name: *const u16) -> HINSTANCE;
+}
+
+#[link(name = "shell32")]
+extern "system" {
+    fn Shell_NotifyIconW(msg: u32, data: *mut NotifyIconData) -> i32;
+}
+
+/// The tray icon. Dropping it removes the icon from the notification area.
+pub struct Tray {
+    hwnd: HWND,
+    icon: HICON,
+}
 
 impl Tray {
-    pub fn new() -> Self {
-        Tray
+    /// Add the tray icon to the notification area. Call once from the main thread.
+    pub fn install() -> Self {
+        unsafe {
+            let instance = GetModuleHandleW(std::ptr::null());
+            let class_name = wide("CinderTray");
+
+            let cls = WndClassExW {
+                cb_size: mem::size_of::<WndClassExW>() as u32,
+                style: 0,
+                lpfn_wnd_proc: tray_wnd_proc,
+                cb_cls_extra: 0,
+                cb_wnd_extra: 0,
+                h_instance: instance,
+                h_icon: std::ptr::null_mut(),
+                h_cursor: std::ptr::null_mut(),
+                hbr_background: std::ptr::null_mut(),
+                lpsz_menu_name: std::ptr::null(),
+                lpsz_class_name: class_name.as_ptr(),
+                h_icon_sm: std::ptr::null_mut(),
+            };
+            RegisterClassExW(&cls);
+
+            // HWND_MESSAGE (-3) makes an invisible message-only window: no taskbar
+            // button, no desktop presence, just a destination for our messages.
+            let hwnd = CreateWindowExW(
+                0,
+                class_name.as_ptr(),
+                std::ptr::null(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                (-3isize) as HWND,
+                std::ptr::null_mut(),
+                instance,
+                std::ptr::null_mut(),
+            );
+
+            let icon = make_icon(instance);
+
+            let mut tip = [0u16; 128];
+            for (i, c) in "Cindershift".encode_utf16().enumerate() {
+                tip[i] = c;
+            }
+
+            let mut data: NotifyIconData = mem::zeroed();
+            data.cb_size = mem::size_of::<NotifyIconData>() as u32;
+            data.hwnd = hwnd;
+            data.uid = TRAY_UID;
+            data.u_flags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+            data.u_callback_message = WM_TRAY;
+            data.h_icon = icon;
+            data.sz_tip = tip;
+            Shell_NotifyIconW(NIM_ADD, &mut data);
+
+            Tray { hwnd, icon }
+        }
     }
+}
+
+impl Drop for Tray {
+    fn drop(&mut self) {
+        unsafe {
+            let mut data: NotifyIconData = mem::zeroed();
+            data.cb_size = mem::size_of::<NotifyIconData>() as u32;
+            data.hwnd = self.hwnd;
+            data.uid = TRAY_UID;
+            Shell_NotifyIconW(NIM_DELETE, &mut data);
+            DestroyWindow(self.hwnd);
+            DestroyIcon(self.icon);
+        }
+    }
+}
+
+unsafe extern "system" fn tray_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+) -> LRESULT {
+    match msg {
+        WM_TRAY => {
+            match (lp & 0xFFFF) as u32 {
+                WM_RBUTTONUP => show_menu(hwnd),
+                WM_LBUTTONDBLCLK => open_settings(),
+                _ => {}
+            }
+            0
+        }
+        WM_COMMAND => {
+            match wp & 0xFFFF {
+                ID_SETTINGS => open_settings(),
+                ID_QUIT => PostQuitMessage(0),
+                _ => {}
+            }
+            0
+        }
+        _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
+fn open_settings() {
+    if !SETTINGS_OPEN.swap(true, Ordering::SeqCst) {
+        std::thread::spawn(|| {
+            ui::settings::open();
+            SETTINGS_OPEN.store(false, Ordering::SeqCst);
+        });
+    }
+}
+
+unsafe fn show_menu(hwnd: HWND) {
+    let hmenu = CreatePopupMenu();
+    AppendMenuW(hmenu, MF_STRING, ID_SETTINGS, wide("Settings").as_ptr());
+    AppendMenuW(hmenu, MF_SEPARATOR, 0, std::ptr::null());
+    AppendMenuW(hmenu, MF_STRING, ID_QUIT, wide("Quit").as_ptr());
+
+    let mut pos = Pos { x: 0, y: 0 };
+    GetCursorPos(&mut pos);
+
+    // SetForegroundWindow + PostMessage(WM_NULL) are a documented Windows
+    // requirement so the popup dismisses cleanly when the user clicks outside it.
+    SetForegroundWindow(hwnd);
+    TrackPopupMenu(hmenu, TPM_BOTTOMALIGN | TPM_RIGHTALIGN, pos.x, pos.y, 0, hwnd, std::ptr::null());
+    PostMessageW(hwnd, WM_NULL, 0, 0);
+    DestroyMenu(hmenu);
+}
+
+/// An orange filled circle for the notification area icon. Uses AND+XOR bitmaps:
+/// AND=0 draws the XOR color, AND=1 leaves the pixel transparent. Two bytes per
+/// row for the 16px-wide AND mask (word-aligned as Windows requires).
+unsafe fn make_icon(instance: HINSTANCE) -> HICON {
+    const S: i32 = 16;
+    const CX: f32 = 7.5;
+    const CY: f32 = 7.5;
+    const R: f32 = 6.5;
+
+    let mut and_mask = [0xFFu8; 32]; // all transparent to start
+    let mut xor_mask = [0u8; 256 * 4]; // BGRA, one u32 per pixel
+
+    for y in 0..S {
+        for x in 0..S {
+            let dx = x as f32 + 0.5 - CX;
+            let dy = y as f32 + 0.5 - CY;
+            if dx * dx + dy * dy <= R * R {
+                let byte_idx = (y * 2 + x / 8) as usize;
+                let bit = 7 - (x % 8); // MSB = leftmost pixel
+                and_mask[byte_idx] &= !(1u8 << bit);
+                let px = ((y * S + x) * 4) as usize;
+                xor_mask[px] = 40; // B
+                xor_mask[px + 1] = 120; // G
+                xor_mask[px + 2] = 230; // R  → warm amber-orange
+            }
+        }
+    }
+
+    CreateIcon(instance, S, S, 1, 32, and_mask.as_ptr(), xor_mask.as_ptr())
+}
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
 }

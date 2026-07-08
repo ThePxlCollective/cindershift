@@ -135,6 +135,7 @@ struct CreateStructW {
 
 // ── Win32 imports ─────────────────────────────────────────────────────────────
 #[link(name = "user32")]
+#[allow(clashing_extern_declarations)] // WndClassExW layout matches tray.rs's identically
 extern "system" {
     fn RegisterClassExW(wc: *const WndClassExW) -> u16;
     fn CreateWindowExW(ex: u32, class: *const u16, name: *const u16, style: u32,
