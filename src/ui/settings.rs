@@ -14,6 +14,7 @@ use crate::config::Config;
 use crate::schedule::{Curve, ScreenTarget, target_at};
 use std::ffi::c_void;
 use std::mem;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 type Handle = *mut c_void;
 type HWND   = Handle;
@@ -62,6 +63,11 @@ const RIGHT:  u32 = DT_RIGHT | DT_VCENTER | DT_SINGLELINE;
 const CENTER: u32 = DT_CENTER | DT_VCENTER | DT_SINGLELINE;
 
 const GWLP_USERDATA: i32 = -21;
+const IDC_ARROW: usize = 32512;
+
+// The window class only needs registering once per process; the settings window
+// is opened repeatedly from the long-running tray, so guard against re-register.
+static CLASS_REGISTERED: AtomicBool = AtomicBool::new(false);
 
 // ── Campfire palette (COLORREF is 0x00BBGGRR) ────────────────────────────────
 const fn rgb(r: u8, g: u8, b: u8) -> u32 {
@@ -241,6 +247,11 @@ extern "system" {
     fn LineTo(dc: Handle, x: i32, y: i32) -> BOOL;
 }
 
+#[link(name = "user32")]
+extern "system" {
+    fn LoadCursorW(inst: HINS, name: *const u16) -> Handle;
+}
+
 #[link(name = "msimg32")]
 extern "system" {
     fn GradientFill(dc: Handle, vertex: *const TriVertex, n_vertex: u32, mesh: *const c_void, n_mesh: u32, mode: u32) -> BOOL;
@@ -265,19 +276,22 @@ pub fn open() {
         let inst  = GetModuleHandleW(std::ptr::null());
         let class = wide("CinderSettings");
 
-        RegisterClassExW(&WndClassExW {
-            cb_size: mem::size_of::<WndClassExW>() as u32,
-            style: CS_DROPSHADOW,
-            lpfn_wnd_proc: wnd_proc,
-            cb_cls_extra: 0, cb_wnd_extra: 0,
-            h_instance: inst,
-            h_icon: std::ptr::null_mut(),
-            h_cursor: std::ptr::null_mut(),
-            hbr_background: std::ptr::null_mut(), // we paint every pixel ourselves
-            lpsz_menu_name: std::ptr::null(),
-            lpsz_class_name: class.as_ptr(),
-            h_icon_sm: std::ptr::null_mut(),
-        });
+        if !CLASS_REGISTERED.swap(true, Ordering::SeqCst) {
+            RegisterClassExW(&WndClassExW {
+                cb_size: mem::size_of::<WndClassExW>() as u32,
+                style: CS_DROPSHADOW,
+                lpfn_wnd_proc: wnd_proc,
+                cb_cls_extra: 0, cb_wnd_extra: 0,
+                h_instance: inst,
+                h_icon: std::ptr::null_mut(),
+                // A real arrow, so the client area never falls back to the busy cursor.
+                h_cursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW as *const u16),
+                hbr_background: std::ptr::null_mut(), // we paint every pixel ourselves
+                lpsz_menu_name: std::ptr::null(),
+                lpsz_class_name: class.as_ptr(),
+                h_icon_sm: std::ptr::null_mut(),
+            });
+        }
 
         // Pass the opening values through lpParam; WM_CREATE reads and frees them.
         let init = Box::into_raw(Box::new([warmth, bright, day_cycle]));
@@ -426,12 +440,9 @@ unsafe fn on_lbutton_down(hwnd: HWND, lp: LPARAM) {
         }
         HIT_SEG_DAY => {
             if !state.day_cycle {
+                // Keep the constant values untouched so returning to Constant
+                // restores exactly what was set; Day cycle only *shows* the curve.
                 state.day_cycle = true;
-                let d = Config::default();
-                let t = target_at(&d.warmth, &d.brightness, local_hour());
-                state.warmth = (t.warmth_kelvin as i32).clamp(WARMTH_MIN, WARMTH_MAX);
-                state.bright = (t.brightness * 100.0) as i32;
-                state.bright = state.bright.clamp(BRIGHT_MIN, BRIGHT_MAX);
                 push_preview(hwnd);
                 repaint(hwnd);
             }
@@ -519,14 +530,29 @@ unsafe fn save(state: &mut State) {
     state.saved = true;
 }
 
-/// Push the current warmth + brightness to the screen for the live preview.
+/// The warmth and brightness to show right now: the day curve's current value in
+/// Day cycle mode, or the held constant values otherwise. Day cycle never mutates
+/// the constant values, so switching back to Constant restores them intact.
+fn shown_values(state: &State) -> (i32, i32) {
+    if state.day_cycle {
+        let d = Config::default();
+        let t = target_at(&d.warmth, &d.brightness, local_hour());
+        let w = (t.warmth_kelvin as i32).clamp(WARMTH_MIN, WARMTH_MAX);
+        let b = ((t.brightness * 100.0) as i32).clamp(BRIGHT_MIN, BRIGHT_MAX);
+        (w, b)
+    } else {
+        (state.warmth, state.bright)
+    }
+}
+
+/// Push the currently shown warmth + brightness to the screen for the live preview.
 unsafe fn push_preview(hwnd: HWND) {
     let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const State;
     if ptr.is_null() { return; }
-    let state = &*ptr;
+    let (w, b) = shown_values(&*ptr);
     crate::display::preview(ScreenTarget {
-        warmth_kelvin: state.warmth as f32,
-        brightness: state.bright as f32 / 100.0,
+        warmth_kelvin: w as f32,
+        brightness: b as f32 / 100.0,
     });
 }
 
@@ -589,14 +615,15 @@ unsafe fn draw_card(dc: Handle, state: &State) {
     text(dc, hint, &rect(24, 102, 416, 122), LEFT, TEXT_MUTED, state.f_small);
 
     // Sliders. Their values read muted when locked by day cycle.
+    let (show_w, show_b) = shown_values(state);
     let val_color = if state.day_cycle { TEXT_MUTED } else { EMBER };
     text(dc, "Warmth", &rect(24, WARMTH_CY - 42, 220, WARMTH_CY - 22), LEFT, TEXT, state.f_label);
-    text(dc, &format!("{} K", state.warmth), &rect(200, WARMTH_CY - 42, 416, WARMTH_CY - 22), RIGHT, val_color, state.f_value);
-    draw_slider(dc, WARMTH_CY, state.warmth, WARMTH_MIN, WARMTH_MAX, state.day_cycle);
+    text(dc, &format!("{} K", show_w), &rect(200, WARMTH_CY - 42, 416, WARMTH_CY - 22), RIGHT, val_color, state.f_value);
+    draw_slider(dc, WARMTH_CY, show_w, WARMTH_MIN, WARMTH_MAX, state.day_cycle);
 
     text(dc, "Brightness", &rect(24, BRIGHT_CY - 42, 220, BRIGHT_CY - 22), LEFT, TEXT, state.f_label);
-    text(dc, &format!("{}%", state.bright), &rect(200, BRIGHT_CY - 42, 416, BRIGHT_CY - 22), RIGHT, val_color, state.f_value);
-    draw_slider(dc, BRIGHT_CY, state.bright, BRIGHT_MIN, BRIGHT_MAX, state.day_cycle);
+    text(dc, &format!("{}%", show_b), &rect(200, BRIGHT_CY - 42, 416, BRIGHT_CY - 22), RIGHT, val_color, state.f_value);
+    draw_slider(dc, BRIGHT_CY, show_b, BRIGHT_MIN, BRIGHT_MAX, state.day_cycle);
 
     // Red-mode swatches.
     text(dc, "Red mode", &rect(24, 270, 220, 290), LEFT, TEXT, state.f_label);

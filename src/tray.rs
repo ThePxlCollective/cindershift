@@ -282,8 +282,15 @@ unsafe extern "system" fn tray_wnd_proc(
 fn open_settings() {
     if !SETTINGS_OPEN.swap(true, Ordering::SeqCst) {
         std::thread::spawn(|| {
+            // Reset the guard on the way out no matter how the window loop ends
+            // (normal close or a panic that unwinds the thread), so a single bad
+            // window can never permanently block Settings from opening again.
+            struct Guard;
+            impl Drop for Guard {
+                fn drop(&mut self) { SETTINGS_OPEN.store(false, Ordering::SeqCst); }
+            }
+            let _guard = Guard;
             ui::settings::open();
-            SETTINGS_OPEN.store(false, Ordering::SeqCst);
         });
     }
 }
