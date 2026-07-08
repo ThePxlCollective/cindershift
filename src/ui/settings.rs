@@ -98,6 +98,14 @@ struct CreateStructW {
 struct Rect { left: i32, top: i32, right: i32, bottom: i32 }
 
 #[repr(C)]
+struct MonitorInfo {
+    cb_size:    u32,
+    rc_monitor: Rect,
+    rc_work:    Rect,
+    dw_flags:   u32,
+}
+
+#[repr(C)]
 struct Msg {
     hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM,
     time: u32, x: i32, y: i32, private: u32,
@@ -134,7 +142,9 @@ extern "system" {
     fn SendMessageW(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT;
     fn SetWindowTextW(hwnd: HWND, text: *const u16) -> BOOL;
     fn AdjustWindowRectEx(rc: *mut Rect, style: u32, menu: BOOL, ex: u32) -> BOOL;
-    fn GetSystemMetrics(index: i32) -> i32;
+    fn MonitorFromWindow(hwnd: HWND, flags: u32) -> Handle;
+    fn GetMonitorInfoW(monitor: Handle, info: *mut MonitorInfo) -> BOOL;
+    fn SetWindowPos(hwnd: HWND, after: HWND, x: i32, y: i32, w: i32, h: i32, flags: u32) -> BOOL;
 }
 
 #[link(name = "gdi32")]
@@ -185,22 +195,31 @@ pub fn open() {
             h_icon_sm: std::ptr::null_mut(),
         });
 
-        // Size the window to a fixed 460×280 client area, centered on screen.
+        // Size the window to a fixed 460×280 client area.
         let mut rc = Rect { left: 0, top: 0, right: 460, bottom: 280 };
         AdjustWindowRectEx(&mut rc, style, 0, 0);
         let (ww, wh) = (rc.right - rc.left, rc.bottom - rc.top);
-        let (sx, sy) = ((GetSystemMetrics(0) - ww) / 2, (GetSystemMetrics(1) - wh) / 2);
 
         // Pass the initial slider values through lpParam; WM_CREATE reads and frees them.
         let init = Box::into_raw(Box::new([warmth_k, bright_pct, cursor_pct]));
+        // Create at the default position; we will center it on the right monitor right after.
         let hwnd = CreateWindowExW(
             0, class.as_ptr(),
             wide("Cindershift Settings").as_ptr(),
-            style, sx, sy, ww, wh,
+            style, i32::MIN, i32::MIN, ww, wh,
             std::ptr::null_mut(), std::ptr::null_mut(), inst,
             init as *mut c_void,
         );
         drop(Box::from_raw(init)); // WM_CREATE has already read this by now
+
+        // Center on the monitor Windows chose for us (nearest to the foreground window).
+        let monitor = MonitorFromWindow(hwnd, 2); // MONITOR_DEFAULTTONEAREST
+        let mut mi: MonitorInfo = mem::zeroed();
+        mi.cb_size = mem::size_of::<MonitorInfo>() as u32;
+        GetMonitorInfoW(monitor, &mut mi);
+        let cx = (mi.rc_work.left + mi.rc_work.right  - ww) / 2;
+        let cy = (mi.rc_work.top  + mi.rc_work.bottom - wh) / 2;
+        SetWindowPos(hwnd, std::ptr::null_mut(), cx, cy, 0, 0, 0x0001 | 0x0004);
 
         ShowWindow(hwnd, 1);
         UpdateWindow(hwnd);
