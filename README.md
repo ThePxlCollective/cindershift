@@ -1,10 +1,10 @@
 # Cindershift
 
-I built this because working late kept giving me headaches that carried into the next day. I use OLED monitors, which look incredible but honestly can make it worse, and I found that switching to a real red light at night actually helped. Most apps just throw a red tint over your screen, which doesn't really do much. I wanted the real thing.
+I built this because working late kept giving me headaches that carried into the next day. I use OLED monitors, which look incredible but I've found that they make it worse. I discovered that switching to a real red light at night actually helped. I ended up trying several apps but they all just throw a red tint over your screen, which doesn't really do much. I wanted the real thing.
 
 Cindershift shifts the color and brightness of your screen through the day so your eyes aren't getting hit with blue light late at night. You set your location, pick how warm and how dim you want it at different points in the day, and it handles the rest in the background. When you really need it, one key drops your whole screen into a true red light mode. Not a filter sitting on top, the actual light coming off the display.
 
-It stays out of your way. Small, quiet, and you can bind everything to whatever keys you want, even extra mouse buttons.
+It stays out of your way. Small, quiet, and you can bind everything to whatever keys you want, even extra mouse buttons (I am a slut for mouse buttons)
 
 ## What it does
 
@@ -20,8 +20,8 @@ This is the part I cared about most. A red tint drawn on top of your screen does
 
 There are two red modes and you switch between them with a key:
 
-- Monochrome red turns everything into shades of red so you can still read and use your screen normally
-- Pure red drops green and blue completely, which is the simplest and most solid version
+- Monochrome red turns everything into shades of red so you can still read and use your screen normally.
+- Pure red drops green and blue completely, which is the simplest and most solid version. This is my personal favorite; it is my love child and you can't take him from me. 
 
 ## Brightness
 
@@ -29,7 +29,7 @@ Cindershift dims in software instead of leaning on your monitor's own brightness
 
 ## Where it's at
 
-This is early. The layout of the app is in place and the daily schedule logic works. From here I'm building out the display hookup for each operating system, the settings window with the curve editor, and the global hotkeys. Downloads for Windows, macOS, and Linux will show up on the releases page once there is something worth installing.
+This is early. The layout of the app is in place and the daily schedule logic works. From here I'm building out the display hookup for each operating system, the settings window with the curve editor, and the global hotkeys. Downloads for Windows, macOS, and Linux will show up on the releases page once there is something worth installing. 
 
 ## How it started
 
@@ -37,4 +37,4 @@ There was a rougher first version of this, a small C# app called RedMode that co
 
 ## License
 
-MIT. Do what you want with it.
+MIT. Do what you want with it. If you decide to be evil and just change the code to have a blue light only mode, let me know!
