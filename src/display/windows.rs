@@ -20,7 +20,12 @@ use std::mem;
 /// How bright the red modes are, from 0.0 (off) to 1.0 (full strength). Real red
 /// light is meant to be dim and easy on the eyes, so the default sits low rather
 /// than blasting the screen at full red. The brightness hotkeys will move this.
-const DEFAULT_RED_LEVEL: f32 = 0.3;
+const DEFAULT_RED_LEVEL: f32 = 0.2;
+
+/// How bright the red cursor is, from 0.0 to 1.0. Kept apart from the screen's
+/// red level and set higher, so the pointer stays brighter than the background
+/// and does not blend in. A slider will move this.
+const DEFAULT_CURSOR_LEVEL: f32 = 1.0;
 
 /// A full screen color transform. Windows treats each pixel as the row vector
 /// `[red, green, blue, alpha, 1]` and multiplies it by this 5x5 matrix, so a
@@ -59,6 +64,11 @@ pub struct WindowsDisplay {
     ready: bool,
     /// How bright the red modes come out. See `DEFAULT_RED_LEVEL`.
     red_level: f32,
+    /// How bright the red cursor comes out. See `DEFAULT_CURSOR_LEVEL`.
+    cursor_level: f32,
+    /// Whether the system cursor is currently swapped for a red one, so we know
+    /// to put it back.
+    cursor_red: bool,
     red_mode: RedMode,
 }
 
@@ -84,6 +94,8 @@ impl WindowsDisplay {
                 uninitialize,
                 ready,
                 red_level: DEFAULT_RED_LEVEL,
+                cursor_level: DEFAULT_CURSOR_LEVEL,
+                cursor_red: false,
                 red_mode: RedMode::Off,
             }
         }
@@ -97,7 +109,26 @@ impl WindowsDisplay {
             uninitialize: None,
             ready: false,
             red_level: DEFAULT_RED_LEVEL,
+            cursor_level: DEFAULT_CURSOR_LEVEL,
+            cursor_red: false,
             red_mode: RedMode::Off,
+        }
+    }
+
+    /// Keep the mouse cursor in step with the mode, since the screen color effect
+    /// cannot reach it on its own.
+    fn follow_with_cursor(&mut self, mode: RedMode) {
+        match mode {
+            RedMode::Off => {
+                if self.cursor_red {
+                    super::cursor::restore();
+                    self.cursor_red = false;
+                }
+            }
+            RedMode::Pure | RedMode::Monochrome => {
+                super::cursor::swap_red(self.cursor_level);
+                self.cursor_red = true;
+            }
         }
     }
 
@@ -125,6 +156,7 @@ impl Display for WindowsDisplay {
             RedMode::Monochrome => monochrome_red(self.red_level),
         };
         self.apply_effect(&effect);
+        self.follow_with_cursor(mode);
     }
 }
 
@@ -132,6 +164,9 @@ impl Drop for WindowsDisplay {
     fn drop(&mut self) {
         // Clear the screen back to normal and shut the runtime down, so we never
         // leave someone stuck in red, even on a panic.
+        if self.cursor_red {
+            super::cursor::restore();
+        }
         if self.ready {
             self.apply_effect(&identity());
             if let Some(stop) = self.uninitialize {
@@ -218,25 +253,23 @@ fn monochrome_red(level: f32) -> ColorEffect {
 mod tests {
     use super::*;
 
-    // A hands on check that walks through a few red brightness levels so you can
-    // see what feels comfortable, then restores the screen. Ignored by default
-    // since it takes over the display. Run it on its own with:
+    // A hands on check that turns on monochrome red, screen and cursor together,
+    // for a few seconds and then restores everything. Ignored by default since it
+    // takes over the display. Run it on its own with:
     //   cargo test red_flip -- --ignored --nocapture
     #[test]
     #[ignore]
     fn red_flip() {
         use std::{thread, time::Duration};
 
-        let display = WindowsDisplay::new();
+        let mut display = WindowsDisplay::new();
         println!("Magnification runtime ready: {}", display.ready);
 
-        for level in [0.5, 0.35, 0.2] {
-            display.apply_effect(&monochrome_red(level));
-            println!("Monochrome red at {level} strength for 5s");
-            thread::sleep(Duration::from_secs(5));
-        }
+        display.set_red_mode(RedMode::Monochrome);
+        println!("Monochrome red on, screen and cursor. Move the mouse to see it. 8s...");
+        thread::sleep(Duration::from_secs(8));
 
-        display.apply_effect(&identity());
-        println!("Restored the original screen.");
+        display.set_red_mode(RedMode::Off);
+        println!("Restored the screen and the cursor.");
     }
 }
