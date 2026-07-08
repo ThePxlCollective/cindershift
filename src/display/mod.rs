@@ -45,6 +45,13 @@ pub fn active() -> Box<dyn Display> {
     Box::new(linux::LinuxDisplay::new())
 }
 
+/// Apply a warmth and brightness setting to the screen immediately, without
+/// going through the running display loop. Used for live settings preview.
+#[cfg(target_os = "windows")]
+pub fn preview(target: ScreenTarget) {
+    windows::apply_target_to_screen(&target);
+}
+
 /// Force the screen and cursor back to normal. A safety valve for the rare case
 /// where something left a mode on, reachable from the command line as `reset`.
 #[cfg(target_os = "windows")]

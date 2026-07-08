@@ -202,6 +202,21 @@ impl Display for WindowsDisplay {
     }
 }
 
+/// Apply a warmth and brightness target directly to all displays. Used by the
+/// settings window for live preview without going through the display runtime.
+pub fn apply_target_to_screen(target: &ScreenTarget) {
+    let (red, green, blue) = kelvin_to_rgb(target.warmth_kelvin);
+    let brightness = target.brightness.clamp(0.0, 1.0);
+    let mut ramp = [0u16; RAMP];
+    for level in 0..256 {
+        let base = (level * 257) as f32;
+        ramp[level] = scale(base, red * brightness);
+        ramp[256 + level] = scale(base, green * brightness);
+        ramp[512 + level] = scale(base, blue * brightness);
+    }
+    apply_ramp_to_all(&ramp);
+}
+
 impl Drop for WindowsDisplay {
     fn drop(&mut self) {
         // Put everything back the way we found it, even on a panic, so we never
