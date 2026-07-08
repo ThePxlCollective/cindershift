@@ -5,7 +5,7 @@
 //! defaults below are meant to feel good the moment the app is installed, before
 //! anyone opens the settings.
 
-use crate::hotkeys::Bindings;
+use crate::hotkeys::{Action, Bindings, KeyCombo};
 use crate::schedule::Curve;
 use serde::{Deserialize, Serialize};
 
@@ -39,6 +39,20 @@ struct ConfigFile {
     warmth: Vec<[f32; 2]>,
     /// Brightness curve as `[[hour, value], ...]` where value is 0.0–1.0.
     brightness: Vec<[f32; 2]>,
+    /// Key bindings. Absent (an old config) means "use the defaults"; present but
+    /// empty means the user really has nothing bound.
+    #[serde(default)]
+    bindings: Option<Vec<BindingRow>>,
+}
+
+/// One key binding on disk: which action, and the combo that fires it.
+#[derive(Serialize, Deserialize)]
+struct BindingRow {
+    action: String,
+    #[serde(default)] ctrl: bool,
+    #[serde(default)] alt: bool,
+    #[serde(default)] shift: bool,
+    vk: u32,
 }
 
 impl Config {
@@ -55,11 +69,23 @@ impl Config {
         if file.warmth.is_empty() || file.brightness.is_empty() {
             return None;
         }
+        let bindings = match file.bindings {
+            None => Bindings::default(),
+            Some(rows) => {
+                let mut b = Bindings::empty();
+                for r in rows {
+                    if let Some(action) = Action::from_id(&r.action) {
+                        b.set(action, KeyCombo { ctrl: r.ctrl, alt: r.alt, shift: r.shift, vk: r.vk });
+                    }
+                }
+                b
+            }
+        };
         Some(Config {
             location: None,
             warmth: Curve::new(file.warmth.iter().map(|p| (p[0], p[1])).collect()),
             brightness: Curve::new(file.brightness.iter().map(|p| (p[0], p[1])).collect()),
-            bindings: Bindings::default(),
+            bindings,
         })
     }
 
@@ -71,6 +97,10 @@ impl Config {
         let file = ConfigFile {
             warmth: self.warmth.points().iter().map(|p| [p.hour, p.value]).collect(),
             brightness: self.brightness.points().iter().map(|p| [p.hour, p.value]).collect(),
+            bindings: Some(self.bindings.entries().iter().map(|(a, c)| BindingRow {
+                action: a.id().to_string(),
+                ctrl: c.ctrl, alt: c.alt, shift: c.shift, vk: c.vk,
+            }).collect()),
         };
         let text = match toml::to_string_pretty(&file) {
             Ok(t) => t,

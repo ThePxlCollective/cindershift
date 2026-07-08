@@ -11,6 +11,7 @@
 //! red-mode swatches turn a red mode on in the running app with a click.
 
 use crate::config::Config;
+use crate::hotkeys::{Action, Bindings, KeyCombo};
 use crate::schedule::{Curve, ScreenTarget, target_at};
 use std::ffi::c_void;
 use std::mem;
@@ -35,6 +36,15 @@ const WM_MOUSEMOVE:   u32 = 0x0200;
 const WM_LBUTTONDOWN: u32 = 0x0201;
 const WM_LBUTTONUP:   u32 = 0x0202;
 const WM_NCLBUTTONDOWN: u32 = 0x00A1;
+const WM_KEYDOWN:     u32 = 0x0100;
+
+// Virtual-key codes used while capturing a binding.
+const VK_SHIFT: i32 = 0x10;
+const VK_CONTROL: i32 = 0x11;
+const VK_MENU: i32 = 0x12;
+const VK_ESCAPE: u32 = 0x1B;
+const VK_LWIN: u32 = 0x5B;
+const VK_RWIN: u32 = 0x5C;
 
 // Window styles.
 const WS_POPUP:   u32 = 0x8000_0000;
@@ -116,7 +126,19 @@ const HIT_WARMTH: u8 = 5;
 const HIT_BRIGHT: u8 = 6;
 const HIT_SAVE: u8 = 7;
 const HIT_CANCEL: u8 = 8;
-const HIT_SWATCH0: u8 = 10; // + index
+const HIT_GEAR: u8 = 9;
+const HIT_BACK: u8 = 20;
+const HIT_SWATCH0: u8 = 30; // + index (0..3)
+const HIT_BIND0: u8 = 40;   // + index (0..4), the combo cell
+const HIT_CLEAR0: u8 = 50;  // + index (0..4), the clear x
+
+// Bindings page geometry.
+const BIND_TOP: i32 = 68;
+const BIND_ROW_H: i32 = 54;
+
+/// Which page of the card is showing.
+const PAGE_MAIN: u8 = 0;
+const PAGE_BINDINGS: u8 = 1;
 
 struct State {
     day_cycle: bool,
@@ -125,6 +147,9 @@ struct State {
     active_mode: usize,
     drag: u8,     // HIT_WARMTH / HIT_BRIGHT while dragging, else HIT_NONE
     hovered: u8,
+    page: u8,               // PAGE_MAIN or PAGE_BINDINGS
+    bindings: Bindings,     // working copy, saved as it changes
+    capturing: Option<usize>, // index into Action::all() waiting for a key press
     f_title: Handle,
     f_label: Handle,
     f_value: Handle,
@@ -200,6 +225,7 @@ extern "system" {
     ) -> HWND;
     fn ShowWindow(hwnd: HWND, cmd: i32) -> BOOL;
     fn SetForegroundWindow(hwnd: HWND) -> BOOL;
+    fn SetFocus(hwnd: HWND) -> HWND;
     fn DefWindowProcW(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT;
     fn GetMessageW(msg: *mut Msg, hwnd: HWND, min: u32, max: u32) -> BOOL;
     fn TranslateMessage(msg: *const Msg) -> BOOL;
@@ -250,6 +276,7 @@ extern "system" {
 #[link(name = "user32")]
 extern "system" {
     fn LoadCursorW(inst: HINS, name: *const u16) -> Handle;
+    fn GetKeyState(vk: i32) -> i16;
 }
 
 #[link(name = "msimg32")]
@@ -318,6 +345,7 @@ pub fn open() {
 
         ShowWindow(hwnd, SW_SHOW);
         SetForegroundWindow(hwnd);
+        SetFocus(hwnd); // so the bindings panel can read key presses
 
         let mut msg: Msg = mem::zeroed();
         while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
@@ -335,6 +363,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         WM_LBUTTONDOWN => { on_lbutton_down(hwnd, lp); 0 }
         WM_MOUSEMOVE   => { on_mouse_move(hwnd, lp); 0 }
         WM_LBUTTONUP   => { on_lbutton_up(hwnd); 0 }
+        WM_KEYDOWN     => { on_key_down(hwnd, wp as u32); 0 }
         WM_CLOSE       => { DestroyWindow(hwnd); 0 }
         WM_DESTROY     => on_destroy(hwnd),
         _              => DefWindowProcW(hwnd, msg, wp, lp),
@@ -357,6 +386,9 @@ unsafe fn on_create(hwnd: HWND, lp: LPARAM) -> LRESULT {
         active_mode: crate::runtime::current_red_mode(),
         drag: HIT_NONE,
         hovered: HIT_NONE,
+        page: PAGE_MAIN,
+        bindings: Config::load().bindings,
+        capturing: None,
         f_title: mkfont(-22, 600),
         f_label: mkfont(-16, 500),
         f_value: mkfont(-16, 600),
@@ -384,12 +416,17 @@ unsafe fn on_destroy(hwnd: HWND) -> LRESULT {
             DeleteObject(f);
         }
     }
+    // Bring the global hotkeys back in line with whatever is now saved (the
+    // bindings panel suspends them while it is open to capture combos).
+    crate::runtime::request_rebind();
     PostQuitMessage(0);
     0
 }
 
 // ── Layout ───────────────────────────────────────────────────────────────────
 fn r_close()  -> Rect { rect(W - 42, 14, W - 16, 40) }
+fn r_gear()   -> Rect { rect(W - 80, 12, W - 52, 42) }
+fn r_back()   -> Rect { rect(16, 12, 48, 42) }
 fn r_seg_day()   -> Rect { rect(24, 62, 220, 96) }
 fn r_seg_const() -> Rect { rect(220, 62, 416, 96) }
 fn r_warmth_row() -> Rect { rect(24, WARMTH_CY - 18, 416, WARMTH_CY + 18) }
@@ -398,9 +435,12 @@ fn r_swatch(i: i32) -> Rect { let cx = 24 + 98 * i + 49; rect(cx - 20, 296, cx +
 fn r_save()   -> Rect { rect(196, 366, 300, 398) }
 fn r_cancel() -> Rect { rect(312, 366, 416, 398) }
 fn r_header() -> Rect { rect(0, 0, W, 52) }
+fn r_bind_combo(i: i32) -> Rect { let top = BIND_TOP + i * BIND_ROW_H; rect(176, top, 388, top + 40) }
+fn r_bind_clear(i: i32) -> Rect { let top = BIND_TOP + i * BIND_ROW_H; rect(392, top + 8, 416, top + 32) }
 
 fn hit_test(x: i32, y: i32, day_cycle: bool) -> u8 {
     if r_close().contains(x, y) { return HIT_CLOSE; }
+    if r_gear().contains(x, y) { return HIT_GEAR; }
     for i in 0..4 {
         if r_swatch(i).contains(x, y) { return HIT_SWATCH0 + i as u8; }
     }
@@ -411,6 +451,16 @@ fn hit_test(x: i32, y: i32, day_cycle: bool) -> u8 {
     if !day_cycle && r_warmth_row().contains(x, y) { return HIT_WARMTH; }
     if !day_cycle && r_bright_row().contains(x, y) { return HIT_BRIGHT; }
     if r_header().contains(x, y) { return HIT_HEADER; }
+    HIT_NONE
+}
+
+fn hit_test_bindings(x: i32, y: i32) -> u8 {
+    if r_close().contains(x, y) { return HIT_CLOSE; }
+    if r_back().contains(x, y) { return HIT_BACK; }
+    for i in 0..5 {
+        if r_bind_clear(i).contains(x, y) { return HIT_CLEAR0 + i as u8; }
+        if r_bind_combo(i).contains(x, y) { return HIT_BIND0 + i as u8; }
+    }
     HIT_NONE
 }
 
@@ -431,8 +481,21 @@ unsafe fn on_lbutton_down(hwnd: HWND, lp: LPARAM) {
     if ptr.is_null() { return; }
     let state = &mut *ptr;
 
+    if state.page == PAGE_BINDINGS {
+        on_bindings_click(hwnd, state, x, y);
+        return;
+    }
+
     match hit_test(x, y, state.day_cycle) {
         HIT_CLOSE => { DestroyWindow(hwnd); }
+        HIT_GEAR => {
+            // Open the bindings panel and drop the global hotkeys so every combo
+            // reaches this window for capture.
+            state.page = PAGE_BINDINGS;
+            state.capturing = None;
+            crate::runtime::request_suspend_hotkeys();
+            repaint(hwnd);
+        }
         HIT_HEADER => {
             // Let the user drag the frameless card by its header.
             ReleaseCapture();
@@ -483,6 +546,69 @@ unsafe fn on_lbutton_down(hwnd: HWND, lp: LPARAM) {
     }
 }
 
+/// A click while the bindings panel is showing.
+unsafe fn on_bindings_click(hwnd: HWND, state: &mut State, x: i32, y: i32) {
+    match hit_test_bindings(x, y) {
+        HIT_CLOSE => { DestroyWindow(hwnd); }
+        HIT_BACK => {
+            state.page = PAGE_MAIN;
+            state.capturing = None;
+            crate::runtime::request_rebind();
+            repaint(hwnd);
+        }
+        h if h >= HIT_CLEAR0 && h < HIT_CLEAR0 + 5 => {
+            let action = Action::all()[(h - HIT_CLEAR0) as usize];
+            state.bindings.clear(action);
+            save_bindings(state);
+            state.capturing = None;
+            repaint(hwnd);
+        }
+        h if h >= HIT_BIND0 && h < HIT_BIND0 + 5 => {
+            // Arm capture for this action; the next key press becomes its combo.
+            state.capturing = Some((h - HIT_BIND0) as usize);
+            repaint(hwnd);
+        }
+        _ => {}
+    }
+}
+
+/// A key press while a binding cell is armed becomes that action's new combo.
+unsafe fn on_key_down(hwnd: HWND, vk: u32) {
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut State;
+    if ptr.is_null() { return; }
+    let state = &mut *ptr;
+    let Some(index) = state.capturing else { return; };
+
+    if vk == VK_ESCAPE {
+        state.capturing = None;
+        repaint(hwnd);
+        return;
+    }
+    // Wait for a real key; a lone modifier is not a binding on its own.
+    if vk == VK_CONTROL as u32 || vk == VK_MENU as u32 || vk == VK_SHIFT as u32
+        || vk == VK_LWIN || vk == VK_RWIN {
+        return;
+    }
+
+    let combo = KeyCombo {
+        ctrl: GetKeyState(VK_CONTROL) < 0,
+        alt: GetKeyState(VK_MENU) < 0,
+        shift: GetKeyState(VK_SHIFT) < 0,
+        vk,
+    };
+    state.bindings.set(Action::all()[index], combo);
+    save_bindings(state);
+    state.capturing = None;
+    repaint(hwnd);
+}
+
+/// Write the working bindings to the config, keeping the rest of it intact.
+fn save_bindings(state: &State) {
+    let mut config = Config::load();
+    config.bindings = state.bindings.clone();
+    config.save();
+}
+
 unsafe fn on_mouse_move(hwnd: HWND, lp: LPARAM) {
     let (x, y) = lparam_xy(lp);
     let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut State;
@@ -498,7 +624,11 @@ unsafe fn on_mouse_move(hwnd: HWND, lp: LPARAM) {
         push_preview(hwnd);
         repaint(hwnd);
     } else {
-        let h = hit_test(x, y, state.day_cycle);
+        let h = if state.page == PAGE_BINDINGS {
+            hit_test_bindings(x, y)
+        } else {
+            hit_test(x, y, state.day_cycle)
+        };
         if h != state.hovered {
             state.hovered = h;
             repaint(hwnd);
@@ -598,9 +728,16 @@ unsafe fn draw_card(dc: Handle, state: &State) {
     let mesh = GradientRect { upper_left: 0, lower_right: 1 };
     GradientFill(dc, verts.as_ptr(), 2, &mesh as *const _ as *const c_void, 1, GRADIENT_FILL_RECT_V);
 
-    // Header: an ember dot, the wordmark, and a close ✕.
+    // The bindings panel is a second page over the same card.
+    if state.page == PAGE_BINDINGS {
+        draw_bindings(dc, state);
+        return;
+    }
+
+    // Header: an ember dot, the wordmark, a gear, and a close ✕.
     fill_circle(dc, 32, 27, 6, EMBER, EMBER, 0);
     text(dc, "Cindershift", &rect(46, 12, 300, 42), LEFT, TEXT, state.f_title);
+    draw_gear(dc, state.hovered == HIT_GEAR);
     draw_close(dc, state.hovered == HIT_CLOSE);
 
     // Segmented mode toggle.
@@ -679,15 +816,97 @@ unsafe fn draw_slider(dc: Handle, cy: i32, value: i32, min: i32, max: i32, locke
 }
 
 unsafe fn draw_close(dc: Handle, hover: bool) {
-    let rc = r_close();
-    let color = if hover { EMBER } else { TEXT_MUTED };
-    let pen = CreatePen(0, 2, color);
+    draw_cross(dc, &r_close(), 7, 2, if hover { EMBER } else { TEXT_MUTED });
+}
+
+/// An X inside a rect, inset from the edges. Used for the close button and the
+/// per-binding clear buttons.
+unsafe fn draw_cross(dc: Handle, rc: &Rect, inset: i32, width: i32, color: u32) {
+    let pen = CreatePen(0, width, color);
     let old = SelectObject(dc, pen);
-    let (l, t, r, b) = (rc.left + 7, rc.top + 7, rc.right - 7, rc.bottom - 7);
+    let (l, t, r, b) = (rc.left + inset, rc.top + inset, rc.right - inset, rc.bottom - inset);
     MoveToEx(dc, l, t, std::ptr::null_mut()); LineTo(dc, r, b);
     MoveToEx(dc, r, t, std::ptr::null_mut()); LineTo(dc, l, b);
     SelectObject(dc, old);
     DeleteObject(pen);
+}
+
+/// The gear that opens the bindings panel. A ring of teeth around a hollow hub,
+/// drawn from primitives so it needs no icon font.
+unsafe fn draw_gear(dc: Handle, hover: bool) {
+    let rc = r_gear();
+    let cx = (rc.left + rc.right) / 2;
+    let cy = (rc.top + rc.bottom) / 2;
+    let color = if hover { EMBER } else { TEXT_MUTED };
+    // Teeth: short spokes radiating out, drawn as thick pen strokes.
+    let pen = CreatePen(0, 3, color);
+    let old = SelectObject(dc, pen);
+    for k in 0..8 {
+        let a = k as f32 * std::f32::consts::PI / 4.0;
+        let (s, c) = (a.sin(), a.cos());
+        MoveToEx(dc, cx + (c * 6.0) as i32, cy + (s * 6.0) as i32, std::ptr::null_mut());
+        LineTo(dc, cx + (c * 11.0) as i32, cy + (s * 11.0) as i32);
+    }
+    SelectObject(dc, old);
+    DeleteObject(pen);
+    // Hub: a filled ring (outer disc, then punch the center with the background).
+    fill_circle(dc, cx, cy, 7, color, color, 0);
+    fill_circle(dc, cx, cy, 3, rgb(BG_TOP.0, BG_TOP.1, BG_TOP.2), color, 0);
+}
+
+/// A left chevron that returns from the bindings panel to the main page.
+unsafe fn draw_back(dc: Handle, hover: bool) {
+    let rc = r_back();
+    let color = if hover { EMBER } else { TEXT };
+    let pen = CreatePen(0, 2, color);
+    let old = SelectObject(dc, pen);
+    let cx = (rc.left + rc.right) / 2 + 2;
+    let cy = (rc.top + rc.bottom) / 2;
+    MoveToEx(dc, cx + 4, cy - 8, std::ptr::null_mut());
+    LineTo(dc, cx - 4, cy);
+    LineTo(dc, cx + 4, cy + 8);
+    SelectObject(dc, old);
+    DeleteObject(pen);
+}
+
+/// The bindings page: a back chevron, a title, and one row per action with its
+/// current combo (or "Click to set") and a clear button.
+unsafe fn draw_bindings(dc: Handle, state: &State) {
+    draw_back(dc, state.hovered == HIT_BACK);
+    text(dc, "Bindings", &rect(52, 12, 300, 42), LEFT, TEXT, state.f_title);
+    draw_close(dc, state.hovered == HIT_CLOSE);
+
+    for (i, action) in Action::all().into_iter().enumerate() {
+        let i = i as i32;
+        let top = BIND_TOP + i * BIND_ROW_H;
+        text(dc, action.label(), &rect(24, top, 176, top + 40), LEFT, TEXT, state.f_label);
+
+        let cell = r_bind_combo(i);
+        let capturing = state.capturing == Some(i as usize);
+        let bound = state.bindings.get(action);
+        let hover = state.hovered == HIT_BIND0 + i as u8;
+        let bg = if capturing { EMBER } else if hover { SURFACE_HI } else { SURFACE };
+        solid_round(dc, &cell, 8, bg);
+
+        let (label, color) = if capturing {
+            ("Press keys...".to_string(), INK)
+        } else if let Some(combo) = bound {
+            (combo.label(), TEXT)
+        } else {
+            ("Click to set".to_string(), TEXT_MUTED)
+        };
+        text(dc, &label, &cell, CENTER, color, state.f_value);
+
+        if bound.is_some() && !capturing {
+            let clear = r_bind_clear(i);
+            let ch = state.hovered == HIT_CLEAR0 + i as u8;
+            draw_cross(dc, &clear, 5, 2, if ch { EMBER } else { TEXT_MUTED });
+        }
+    }
+
+    let hint_y = BIND_TOP + 5 * BIND_ROW_H + 4;
+    text(dc, "Click a shortcut, then press the keys. Esc cancels.",
+        &rect(24, hint_y, 416, hint_y + 18), LEFT, TEXT_MUTED, state.f_small);
 }
 
 // ── Draw helpers ─────────────────────────────────────────────────────────────

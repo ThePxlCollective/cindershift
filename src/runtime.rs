@@ -10,7 +10,7 @@
 //! fixed, sensible defaults.
 
 #[cfg(target_os = "windows")]
-pub use windows::{current_red_mode, request_red_mode, reset, run};
+pub use windows::{current_red_mode, request_rebind, request_red_mode, request_suspend_hotkeys, reset, run};
 
 #[cfg(not(target_os = "windows"))]
 pub fn run() {
@@ -31,10 +31,20 @@ pub fn request_red_mode(_index: usize) {}
 #[cfg(not(target_os = "windows"))]
 pub fn current_red_mode() -> usize { 0 }
 
+/// Suspend the global hotkeys so the bindings panel can capture any combo. No-op
+/// off Windows or when nothing is running.
+#[cfg(not(target_os = "windows"))]
+pub fn request_suspend_hotkeys() {}
+
+/// Re-read the config and re-register the hotkeys. No-op off Windows or idle.
+#[cfg(not(target_os = "windows"))]
+pub fn request_rebind() {}
+
 #[cfg(target_os = "windows")]
 mod windows {
     use crate::config::Config;
     use crate::display::{self, Display};
+    use crate::hotkeys::Action;
     use crate::redmode::RedMode;
     use crate::schedule::{Curve, target_at};
     use std::ffi::c_void;
@@ -48,17 +58,37 @@ mod windows {
     static RUNTIME_TID: AtomicU32 = AtomicU32::new(0);
     static CURRENT_MODE: AtomicU32 = AtomicU32::new(0);
 
-    // A private message the settings buttons post to the run loop to switch mode.
-    // WPARAM carries the RedMode index. WM_APP is the base for app-defined messages.
+    // Private messages the settings window posts to the run loop. WM_APP is the
+    // base for app-defined messages. SET_MODE carries a RedMode index in WPARAM;
+    // SUSPEND drops the hotkeys so the bindings panel can capture any combo;
+    // REBIND re-reads the config and re-registers them.
     const WM_APP_SET_MODE: u32 = 0x8000 + 1;
+    const WM_APP_SUSPEND: u32 = 0x8000 + 2;
+    const WM_APP_REBIND: u32 = 0x8000 + 3;
 
     /// Ask the running app to switch red mode by index. Posted from the settings
     /// window; picked up by the run loop below. Does nothing if nothing is running.
     pub fn request_red_mode(index: usize) {
+        post(WM_APP_SET_MODE, index);
+    }
+
+    /// Suspend the global hotkeys so the bindings panel can capture any combo.
+    pub fn request_suspend_hotkeys() {
+        post(WM_APP_SUSPEND, 0);
+    }
+
+    /// Re-read the config and re-register the hotkeys (after a rebind or on the way
+    /// out of the bindings panel).
+    pub fn request_rebind() {
+        post(WM_APP_REBIND, 0);
+    }
+
+    /// Post a thread message to the run loop, if it is running.
+    fn post(msg: u32, w_param: usize) {
         let tid = RUNTIME_TID.load(Ordering::SeqCst);
         if tid != 0 {
             // SAFETY: posting a thread message to our own process's run loop.
-            unsafe { PostThreadMessageW(tid, WM_APP_SET_MODE, index, 0) };
+            unsafe { PostThreadMessageW(tid, msg, w_param, 0) };
         }
     }
 
@@ -67,27 +97,26 @@ mod windows {
         CURRENT_MODE.load(Ordering::SeqCst) as usize
     }
 
-    // One id per hotkey, matched against the message Windows posts when it fires.
-    const ID_TOGGLE: i32 = 1;
-    const ID_BRIGHTER: i32 = 2;
-    const ID_DIMMER: i32 = 3;
-    const ID_QUIT: i32 = 4;
+    // Quit is a fixed built-in hotkey (Ctrl+Alt+Q), not rebindable, so there is
+    // always a way out. The rebindable action hotkeys get ids from BIND_ID_BASE up.
+    const ID_QUIT: i32 = 1;
+    const BIND_ID_BASE: i32 = 100;
 
-    // Modifier and key codes from the Windows headers. Ctrl and Alt with the
-    // arrow keys can rotate the screen on some Intel drivers; if that ever gets in
-    // the way, the fix is to turn off the driver's own rotation hotkeys.
     const MOD_ALT: u32 = 0x0001;
     const MOD_CONTROL: u32 = 0x0002;
     const MOD_NO_REPEAT: u32 = 0x4000;
-    const VK_R: u32 = 0x52;
     const VK_Q: u32 = 0x51;
-    const VK_UP: u32 = 0x26;
-    const VK_DOWN: u32 = 0x28;
     const WM_HOTKEY: u32 = 0x0312;
     const WM_TIMER: u32 = 0x0113;
 
-    /// How much one press moves the red brightness.
+    /// How much one brightness press moves the level (0.0–1.0).
     const STEP: f32 = 0.05;
+
+    /// How much one warmth press moves the color temperature, in Kelvin, and the
+    /// range it is kept within.
+    const WARM_STEP: f32 = 250.0;
+    const WARM_MIN: f32 = 1000.0;
+    const WARM_MAX: f32 = 10000.0;
 
     /// How often the daily warmth and brightness are refreshed, in milliseconds.
     const CYCLE_MS: u32 = 60_000;
@@ -146,40 +175,25 @@ mod windows {
     pub fn run() {
         let mut display = display::active();
         let mut config = Config::load();
-        let combo = MOD_CONTROL | MOD_ALT | MOD_NO_REPEAT;
-        let combo_repeat = MOD_CONTROL | MOD_ALT;
+        // Quit is a fixed built-in; the action hotkeys come from the user's
+        // bindings. SAFETY: registering a global hotkey against this thread's queue.
+        unsafe { RegisterHotKey(std::ptr::null_mut(), ID_QUIT, MOD_CONTROL | MOD_ALT | MOD_NO_REPEAT, VK_Q) };
+        let mut hotkeys = register_bindings(&config);
 
-        // SAFETY: registering global hotkeys against this thread's message queue.
-        // Toggle and quit use no-repeat so a held key can't spam them. The
-        // brightness keys allow repeat so holding them ramps the level smoothly.
-        let all_registered = unsafe {
-            let mut ok = true;
-            ok &= RegisterHotKey(std::ptr::null_mut(), ID_TOGGLE, combo, VK_R) != 0;
-            ok &= RegisterHotKey(std::ptr::null_mut(), ID_BRIGHTER, combo_repeat, VK_UP) != 0;
-            ok &= RegisterHotKey(std::ptr::null_mut(), ID_DIMMER, combo_repeat, VK_DOWN) != 0;
-            ok &= RegisterHotKey(std::ptr::null_mut(), ID_QUIT, combo, VK_Q) != 0;
-            ok
-        };
-
-        // A running brightness nudge from the up/down hotkeys, folded into the
-        // screen brightness on top of the curve. This is the *same* screen
-        // brightness the settings slider controls, so the keys and the slider
-        // always mean the same thing.
+        // Running nudges from the brightness and warmth hotkeys, folded into the
+        // screen on top of the curve. These are the *same* warmth and brightness
+        // the settings sliders control, so the keys and the sliders always agree.
         let mut bright_trim: f32 = 0.0;
+        let mut warm_trim: f32 = 0.0;
 
         // Set the screen for right now, then keep it current on a one minute timer.
-        apply_cycle(&mut display, &config, bright_trim);
+        apply_cycle(&mut display, &config, bright_trim, warm_trim);
         // SAFETY: a thread timer that posts WM_TIMER onto this queue every minute.
         let timer = unsafe { SetTimer(std::ptr::null_mut(), 0, CYCLE_MS, std::ptr::null()) };
 
         println!("Cindershift is running. Warmth and brightness follow the time of day.");
-        println!("  Ctrl+Alt+R          cycle red mode (off, readable red, pure red, amber)");
-        println!("  Ctrl+Alt+Up         brighter");
-        println!("  Ctrl+Alt+Down       dimmer");
+        println!("Shortcuts are set in the bindings panel (the gear in Settings).");
         println!("  Ctrl+Alt+Q          quit and restore");
-        if !all_registered {
-            println!("Note: one or more hotkeys were already in use by another app.");
-        }
 
         let _tray = crate::tray::Tray::install();
 
@@ -200,18 +214,15 @@ mod windows {
                 DispatchMessageW(&message);
             }
             match message.message {
-                WM_HOTKEY => match message.w_param as i32 {
-                    ID_TOGGLE => {
-                        mode = mode.next();
-                        display.set_red_mode(mode);
-                        CURRENT_MODE.store(mode.index() as u32, Ordering::SeqCst);
-                        println!("Red mode: {mode:?}");
+                WM_HOTKEY => {
+                    let id = message.w_param as i32;
+                    if id == ID_QUIT {
+                        break;
                     }
-                    ID_BRIGHTER => nudge_brightness(&mut display, &mut config, &mut bright_trim, STEP),
-                    ID_DIMMER => nudge_brightness(&mut display, &mut config, &mut bright_trim, -STEP),
-                    ID_QUIT => break,
-                    _ => {}
-                },
+                    if let Some(&(_, action)) = hotkeys.iter().find(|(i, _)| *i == id) {
+                        dispatch(action, &mut display, &mut config, &mut mode, &mut bright_trim, &mut warm_trim);
+                    }
+                }
                 // The settings window asked for a specific mode.
                 WM_APP_SET_MODE => {
                     mode = RedMode::from_index(message.w_param);
@@ -219,9 +230,20 @@ mod windows {
                     CURRENT_MODE.store(mode.index() as u32, Ordering::SeqCst);
                     println!("Red mode: {mode:?}");
                 }
+                // The bindings panel is open and wants every combo, so drop ours.
+                WM_APP_SUSPEND => {
+                    unregister_bindings(&hotkeys);
+                    hotkeys.clear();
+                }
+                // Rebind: re-read the config and re-register from it.
+                WM_APP_REBIND => {
+                    unregister_bindings(&hotkeys);
+                    config = Config::load();
+                    hotkeys = register_bindings(&config);
+                }
                 WM_TIMER => {
                     config = Config::load();
-                    apply_cycle(&mut display, &config, bright_trim);
+                    apply_cycle(&mut display, &config, bright_trim, warm_trim);
                 }
                 _ => {}
             }
@@ -230,13 +252,12 @@ mod windows {
         // We are leaving the loop; forget our thread id so nothing posts to it.
         RUNTIME_TID.store(0, Ordering::SeqCst);
 
-        // SAFETY: stop the timer and release exactly the hotkeys we registered.
+        // SAFETY: stop the timer and release every hotkey we registered.
         unsafe {
             KillTimer(std::ptr::null_mut(), timer);
-            for id in [ID_TOGGLE, ID_BRIGHTER, ID_DIMMER, ID_QUIT] {
-                UnregisterHotKey(std::ptr::null_mut(), id);
-            }
+            UnregisterHotKey(std::ptr::null_mut(), ID_QUIT);
         }
+        unregister_bindings(&hotkeys);
         // Dropping the display clears the screen and cursor back to normal.
         drop(display);
         println!("Cindershift stopped. Screen restored.");
@@ -249,29 +270,90 @@ mod windows {
     }
 
     /// Set the screen's warmth and brightness to match the daily curves right now,
-    /// and sync cursor brightness from config in case it changed.
-    fn apply_cycle(display: &mut Box<dyn Display>, config: &Config, bright_trim: f32) {
+    /// with the running warmth and brightness nudges folded in.
+    fn apply_cycle(display: &mut Box<dyn Display>, config: &Config, bright_trim: f32, warm_trim: f32) {
         let mut target = target_at(&config.warmth, &config.brightness, local_hour());
-        // Fold the up/down brightness nudge into the curve's brightness.
+        target.warmth_kelvin = (target.warmth_kelvin + warm_trim).clamp(WARM_MIN, WARM_MAX);
         target.brightness = (target.brightness + bright_trim).clamp(0.0, 1.0);
         display.apply(target);
     }
 
-    /// Nudge the screen brightness from the up/down hotkeys. In Constant mode this
-    /// edits and saves the single brightness the settings slider shows, so the keys
-    /// and the slider stay in lockstep. In Day cycle mode there is no one number to
-    /// move, so it rides a runtime trim on top of the curve instead.
-    fn nudge_brightness(display: &mut Box<dyn Display>, config: &mut Config, trim: &mut f32, step: f32) {
+    /// Carry out a bound action. Red mode cycles; the brightness and warmth actions
+    /// nudge the one screen brightness / warmth the settings sliders also control.
+    fn dispatch(
+        action: Action,
+        display: &mut Box<dyn Display>,
+        config: &mut Config,
+        mode: &mut RedMode,
+        bright_trim: &mut f32,
+        warm_trim: &mut f32,
+    ) {
+        match action {
+            Action::ToggleRedMode => {
+                *mode = mode.next();
+                display.set_red_mode(*mode);
+                CURRENT_MODE.store(mode.index() as u32, Ordering::SeqCst);
+                println!("Red mode: {:?}", *mode);
+            }
+            Action::BrightnessUp => nudge_brightness(display, config, bright_trim, *warm_trim, STEP),
+            Action::BrightnessDown => nudge_brightness(display, config, bright_trim, *warm_trim, -STEP),
+            // Warmer means fewer Kelvin (more red), cooler means more.
+            Action::WarmerNow => nudge_warmth(display, config, *bright_trim, warm_trim, -WARM_STEP),
+            Action::CoolerNow => nudge_warmth(display, config, *bright_trim, warm_trim, WARM_STEP),
+        }
+    }
+
+    /// Nudge the screen brightness. In Constant mode this edits and saves the single
+    /// brightness the settings slider shows, so the keys and the slider stay in
+    /// lockstep. In Day cycle mode there is no one number to move, so it rides a
+    /// runtime trim on top of the curve instead.
+    fn nudge_brightness(display: &mut Box<dyn Display>, config: &mut Config, trim: &mut f32, warm_trim: f32, step: f32) {
         if config.brightness.points().len() == 1 {
-            let current = config.brightness.points()[0].value;
-            let updated = (current + step).clamp(0.0, 1.0);
+            let updated = (config.brightness.points()[0].value + step).clamp(0.0, 1.0);
             config.brightness = Curve::new(vec![(0.0, updated)]);
             config.save();
             *trim = 0.0;
         } else {
             *trim = (*trim + step).clamp(-1.0, 1.0);
         }
-        apply_cycle(display, config, *trim);
+        apply_cycle(display, config, *trim, warm_trim);
+    }
+
+    /// Nudge the screen warmth, the same way `nudge_brightness` handles brightness:
+    /// edit-and-save in Constant mode, a runtime trim in Day cycle mode.
+    fn nudge_warmth(display: &mut Box<dyn Display>, config: &mut Config, bright_trim: f32, trim: &mut f32, step: f32) {
+        if config.warmth.points().len() == 1 {
+            let updated = (config.warmth.points()[0].value + step).clamp(WARM_MIN, WARM_MAX);
+            config.warmth = Curve::new(vec![(0.0, updated)]);
+            config.save();
+            *trim = 0.0;
+        } else {
+            *trim = (*trim + step).clamp(-(WARM_MAX - WARM_MIN), WARM_MAX - WARM_MIN);
+        }
+        apply_cycle(display, config, bright_trim, *trim);
+    }
+
+    /// Register a global hotkey for each bound action, returning the id→action map
+    /// so the run loop can tell which action a hotkey message stands for.
+    fn register_bindings(config: &Config) -> Vec<(i32, Action)> {
+        let mut map = Vec::new();
+        for (offset, (action, combo)) in config.bindings.entries().iter().enumerate() {
+            let id = BIND_ID_BASE + offset as i32;
+            // SAFETY: registering a global hotkey against this thread's queue.
+            let ok = unsafe { RegisterHotKey(std::ptr::null_mut(), id, combo.register_modifiers(), combo.vk) != 0 };
+            if ok {
+                map.push((id, *action));
+            }
+        }
+        map
+    }
+
+    /// Release the hotkeys in a map built by `register_bindings`.
+    fn unregister_bindings(map: &[(i32, Action)]) {
+        for (id, _) in map {
+            // SAFETY: releasing a hotkey we registered on this thread.
+            unsafe { UnregisterHotKey(std::ptr::null_mut(), *id) };
+        }
     }
 
     /// The current local time as an hour from 0.0 to 24.0.
