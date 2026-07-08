@@ -10,7 +10,7 @@
 //! fixed, sensible defaults.
 
 #[cfg(target_os = "windows")]
-pub use windows::{reset, run};
+pub use windows::{current_red_mode, request_red_mode, reset, run};
 
 #[cfg(not(target_os = "windows"))]
 pub fn run() {
@@ -22,6 +22,15 @@ pub fn reset() {
     println!("Nothing to reset on this platform yet.");
 }
 
+/// Ask the running app to switch red mode by index (see `RedMode::index`). A no-op
+/// off Windows, and a no-op when nothing is running to receive it.
+#[cfg(not(target_os = "windows"))]
+pub fn request_red_mode(_index: usize) {}
+
+/// The running app's current red mode index, or 0 (off) when nothing is running.
+#[cfg(not(target_os = "windows"))]
+pub fn current_red_mode() -> usize { 0 }
+
 #[cfg(target_os = "windows")]
 mod windows {
     use crate::config::Config;
@@ -29,8 +38,34 @@ mod windows {
     use crate::redmode::RedMode;
     use crate::schedule::target_at;
     use std::ffi::c_void;
+    use std::sync::atomic::{AtomicU32, Ordering};
 
     type Handle = *mut c_void;
+
+    // The running app's message-loop thread, and its current red mode index. Both
+    // are set while `run` is going so the settings window (a separate thread in the
+    // same process) can post it a mode change and read back what is on right now.
+    static RUNTIME_TID: AtomicU32 = AtomicU32::new(0);
+    static CURRENT_MODE: AtomicU32 = AtomicU32::new(0);
+
+    // A private message the settings buttons post to the run loop to switch mode.
+    // WPARAM carries the RedMode index. WM_APP is the base for app-defined messages.
+    const WM_APP_SET_MODE: u32 = 0x8000 + 1;
+
+    /// Ask the running app to switch red mode by index. Posted from the settings
+    /// window; picked up by the run loop below. Does nothing if nothing is running.
+    pub fn request_red_mode(index: usize) {
+        let tid = RUNTIME_TID.load(Ordering::SeqCst);
+        if tid != 0 {
+            // SAFETY: posting a thread message to our own process's run loop.
+            unsafe { PostThreadMessageW(tid, WM_APP_SET_MODE, index, 0) };
+        }
+    }
+
+    /// The red mode index the running app currently has on, or 0 (off).
+    pub fn current_red_mode() -> usize {
+        CURRENT_MODE.load(Ordering::SeqCst) as usize
+    }
 
     // One id per hotkey, matched against the message Windows posts when it fires.
     const ID_TOGGLE: i32 = 1;
@@ -97,11 +132,13 @@ mod windows {
         fn DispatchMessageW(message: *const Message) -> isize;
         fn SetTimer(window: Handle, id: usize, elapse: u32, callback: *const c_void) -> usize;
         fn KillTimer(window: Handle, id: usize) -> i32;
+        fn PostThreadMessageW(id: u32, msg: u32, w_param: usize, l_param: isize) -> i32;
     }
 
     #[link(name = "kernel32")]
     extern "system" {
         fn GetLocalTime(time: *mut SystemTime);
+        fn GetCurrentThreadId() -> u32;
     }
 
     /// Run Cindershift until the quit hotkey is pressed. Registers the hotkeys,
@@ -140,6 +177,9 @@ mod windows {
 
         let _tray = crate::tray::Tray::install();
 
+        // Publish our thread id so the settings window can post us mode changes.
+        RUNTIME_TID.store(unsafe { GetCurrentThreadId() }, Ordering::SeqCst);
+
         let mut mode = RedMode::Off;
         let mut message = blank_message();
         // SAFETY: GetMessageW fills our struct and blocks until a message arrives.
@@ -158,6 +198,7 @@ mod windows {
                     ID_TOGGLE => {
                         mode = mode.next();
                         display.set_red_mode(mode);
+                        CURRENT_MODE.store(mode.index() as u32, Ordering::SeqCst);
                         println!("Red mode: {mode:?}");
                     }
                     ID_BRIGHTER => display.nudge_red_level(STEP),
@@ -165,6 +206,13 @@ mod windows {
                     ID_QUIT => break,
                     _ => {}
                 },
+                // The settings window asked for a specific mode.
+                WM_APP_SET_MODE => {
+                    mode = RedMode::from_index(message.w_param);
+                    display.set_red_mode(mode);
+                    CURRENT_MODE.store(mode.index() as u32, Ordering::SeqCst);
+                    println!("Red mode: {mode:?}");
+                }
                 WM_TIMER => {
                     config = Config::load();
                     apply_cycle(&mut display, &config);
@@ -172,6 +220,9 @@ mod windows {
                 _ => {}
             }
         }
+
+        // We are leaving the loop; forget our thread id so nothing posts to it.
+        RUNTIME_TID.store(0, Ordering::SeqCst);
 
         // SAFETY: stop the timer and release exactly the hotkeys we registered.
         unsafe {
@@ -196,7 +247,6 @@ mod windows {
     fn apply_cycle(display: &mut Box<dyn Display>, config: &Config) {
         let target = target_at(&config.warmth, &config.brightness, local_hour());
         display.apply(target);
-        display.set_cursor_level(config.cursor_level);
     }
 
     /// The current local time as an hour from 0.0 to 24.0.

@@ -33,4 +33,25 @@ impl RedMode {
             RedMode::Amber => RedMode::Off,
         }
     }
+
+    /// A small stable number for each mode, so the settings buttons and the
+    /// running app can name a mode when they talk across threads.
+    pub fn index(self) -> usize {
+        match self {
+            RedMode::Off => 0,
+            RedMode::Monochrome => 1,
+            RedMode::Pure => 2,
+            RedMode::Amber => 3,
+        }
+    }
+
+    /// The mode for an index from `index`, defaulting to off for anything else.
+    pub fn from_index(index: usize) -> RedMode {
+        match index {
+            1 => RedMode::Monochrome,
+            2 => RedMode::Pure,
+            3 => RedMode::Amber,
+            _ => RedMode::Off,
+        }
+    }
 }

@@ -1,11 +1,12 @@
 //! Slider-based settings window with live screen preview.
 //!
 //! A mode toggle picks between "Day cycle" (the screen shifts through the day on
-//! its curve) and "Constant" (it holds one warmth and brightness you set). Three
-//! sliders — warmth, brightness, and cursor — update live as you drag them, so
-//! you see exactly what you are choosing before you commit. Save writes the day
-//! curve or a flat constant depending on the mode; Cancel puts the screen back
-//! the way it was when you opened the window.
+//! its curve) and "Constant" (it holds one warmth and brightness you set). Two
+//! sliders — warmth and brightness — update live as you drag them, so you see
+//! exactly what you are choosing before you commit. A row of red-mode swatches
+//! turns each red mode on with a click, for people who would rather not use the
+//! keyboard shortcut. Save writes the day curve or a flat constant depending on
+//! the mode; Cancel puts the screen back the way it was when you opened it.
 
 use crate::config::Config;
 use crate::schedule::{Curve, ScreenTarget, target_at};
@@ -26,6 +27,7 @@ const WM_CREATE:  u32 = 0x0001;
 const WM_DESTROY: u32 = 0x0002;
 const WM_CLOSE:   u32 = 0x0010;
 const WM_SETFONT: u32 = 0x0030;
+const WM_DRAWITEM: u32 = 0x002B;
 const WM_COMMAND: u32 = 0x0111;
 const WM_HSCROLL: u32 = 0x0114;
 
@@ -45,8 +47,12 @@ const WS_VISIBLE:    u32 = 0x10000000;
 const WS_TABSTOP:    u32 = 0x00010000;
 const WS_GROUP:      u32 = 0x00020000;
 const SS_RIGHT:      u32 = 0x00000002;
+const SS_CENTER:     u32 = 0x00000001;
 const TBS_AUTOTICKS: u32 = 0x00000001;
 const BS_AUTORADIOBUTTON: u32 = 0x00000009;
+const BS_OWNERDRAW:  u32 = 0x0000000B;
+const WHITE_BRUSH:   i32 = 0;
+const PS_SOLID:      i32 = 0;
 
 // Button check messages/state, for the mode radio buttons.
 const BM_GETCHECK: u32 = 0x00F0;
@@ -62,12 +68,20 @@ const ID_SAVE:      usize = 101;
 const ID_CANCEL:    usize = 102;
 const ID_SW:        usize = 103; // slider warmth
 const ID_SB:        usize = 104; // slider brightness
-const ID_SC:        usize = 107; // slider cursor
 const ID_VW:        usize = 105; // value label warmth
 const ID_VB:        usize = 106; // value label brightness
-const ID_VC:        usize = 108; // value label cursor
-const ID_RB_FOLLOW: usize = 109; // radio: follow the day cycle
-const ID_RB_HOLD:   usize = 110; // radio: hold steady
+const ID_RB_FOLLOW: usize = 109; // radio: day cycle
+const ID_RB_HOLD:   usize = 110; // radio: constant
+
+// The red-mode swatches. Their ids run in mode-index order from ID_SWATCH_BASE,
+// so `id - ID_SWATCH_BASE` is exactly the RedMode index the swatch stands for
+// (0 off, 1 monochrome, 2 pure, 3 amber).
+const ID_SWATCH_BASE: usize = 120;
+const SWATCH_COUNT:   usize = 4;
+const SWATCH_LABELS:  [&str; SWATCH_COUNT] = ["Off", "Red", "Pure", "Amber"];
+// Fill colors as Windows COLORREF (0x00BBGGRR): a neutral grey for off, then a
+// readable red, a pure red, and a warm amber to match the modes themselves.
+const SWATCH_COLORS:  [u32; SWATCH_COUNT] = [0x0096_9696, 0x002D_2DC8, 0x0000_00EB, 0x0014_96FF];
 
 // Slider ranges. Warmth spans from a deep candle amber up past neutral to a cool
 // cast; the color math backing it is valid well beyond this either way.
@@ -75,21 +89,18 @@ const WARMTH_MIN:  i32 = 1000;
 const WARMTH_MAX:  i32 = 10000;
 const BRIGHT_MIN:  i32 = 1;
 const BRIGHT_MAX:  i32 = 100;
-const CURSOR_MIN:  i32 = 5;
-const CURSOR_MAX:  i32 = 100;
 
 struct State {
     sw: HWND,              // warmth slider
     sb: HWND,              // brightness slider
-    sc: HWND,              // cursor brightness slider
     vw: HWND,              // warmth value label
     vb: HWND,              // brightness value label
-    vc: HWND,              // cursor value label
-    rb_follow: HWND,       // radio: follow the day cycle
-    rb_hold: HWND,         // radio: hold steady
+    rb_follow: HWND,       // radio: day cycle
+    rb_hold: HWND,         // radio: constant
+    swatches: [HWND; SWATCH_COUNT], // red-mode swatch buttons
+    active_mode: usize,    // which red mode index is currently on (for the ring)
     restore: ScreenTarget, // screen values at open time, put back on cancel
     saved: bool,
-    cursor_touched: bool,  // whether the cursor slider was dragged (so we restore it)
 }
 
 #[repr(C)]
@@ -135,6 +146,13 @@ struct SystemTime {
 #[repr(C)]
 struct InitCCEx { dw_size: u32, dw_icc: u32 }
 
+/// Matches the Windows DRAWITEMSTRUCT, handed to us for each owner-drawn swatch.
+#[repr(C)]
+struct DrawItem {
+    ctl_type: u32, ctl_id: u32, item_id: u32, item_action: u32, item_state: u32,
+    hwnd_item: HWND, h_dc: Handle, rc_item: Rect, item_data: usize,
+}
+
 #[link(name = "user32")]
 #[allow(clashing_extern_declarations)]
 extern "system" {
@@ -161,11 +179,18 @@ extern "system" {
     fn MonitorFromWindow(hwnd: HWND, flags: u32) -> Handle;
     fn GetMonitorInfoW(monitor: Handle, info: *mut MonitorInfo) -> BOOL;
     fn SetWindowPos(hwnd: HWND, after: HWND, x: i32, y: i32, w: i32, h: i32, flags: u32) -> BOOL;
+    fn InvalidateRect(hwnd: HWND, rect: *const Rect, erase: BOOL) -> BOOL;
+    fn FillRect(dc: Handle, rc: *const Rect, brush: Handle) -> i32;
 }
 
 #[link(name = "gdi32")]
 extern "system" {
     fn GetStockObject(obj: i32) -> Handle;
+    fn CreateSolidBrush(color: u32) -> Handle;
+    fn CreatePen(style: i32, width: i32, color: u32) -> Handle;
+    fn Ellipse(dc: Handle, l: i32, t: i32, r: i32, b: i32) -> BOOL;
+    fn SelectObject(dc: Handle, obj: Handle) -> Handle;
+    fn DeleteObject(obj: Handle) -> BOOL;
 }
 
 #[link(name = "kernel32")]
@@ -185,7 +210,6 @@ pub fn open() {
     let target = target_at(&config.warmth, &config.brightness, hour);
     let warmth_k    = target.warmth_kelvin.clamp(WARMTH_MIN as f32, WARMTH_MAX as f32) as i32;
     let bright_pct  = (target.brightness * 100.0).clamp(BRIGHT_MIN as f32, BRIGHT_MAX as f32) as i32;
-    let cursor_pct  = (config.cursor_level * 100.0).clamp(CURSOR_MIN as f32, CURSOR_MAX as f32) as i32;
     // A curve with more than one point is a real day cycle; a single point is a
     // held-steady setting. That is how we know which mode to open in.
     let following   = (config.warmth.points().len() > 1) as i32;
@@ -214,13 +238,13 @@ pub fn open() {
             h_icon_sm: std::ptr::null_mut(),
         });
 
-        // Size the window to a fixed 460×320 client area (extra room for the mode row).
-        let mut rc = Rect { left: 0, top: 0, right: 460, bottom: 320 };
+        // Size the window to a fixed 460×360 client area (room for the swatch row).
+        let mut rc = Rect { left: 0, top: 0, right: 460, bottom: 360 };
         AdjustWindowRectEx(&mut rc, style, 0, 0);
         let (ww, wh) = (rc.right - rc.left, rc.bottom - rc.top);
 
         // Pass the initial slider values through lpParam; WM_CREATE reads and frees them.
-        let init = Box::into_raw(Box::new([warmth_k, bright_pct, cursor_pct, following]));
+        let init = Box::into_raw(Box::new([warmth_k, bright_pct, following]));
         // Create at the default position; we will center it on the right monitor right after.
         let hwnd = CreateWindowExW(
             0, class.as_ptr(),
@@ -253,22 +277,22 @@ pub fn open() {
 
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
-        WM_CREATE  => on_create(hwnd, lp),
-        WM_HSCROLL => { apply_preview(hwnd, lp as HWND); 0 }
-        WM_COMMAND => on_command(hwnd, wp & 0xFFFF),
-        WM_CLOSE   => { DestroyWindow(hwnd); 0 }
-        WM_DESTROY => on_destroy(hwnd),
-        _          => DefWindowProcW(hwnd, msg, wp, lp),
+        WM_CREATE   => on_create(hwnd, lp),
+        WM_HSCROLL  => { apply_preview(hwnd); 0 }
+        WM_DRAWITEM => { on_draw_item(hwnd, lp); 1 }
+        WM_COMMAND  => on_command(hwnd, wp & 0xFFFF),
+        WM_CLOSE    => { DestroyWindow(hwnd); 0 }
+        WM_DESTROY  => on_destroy(hwnd),
+        _           => DefWindowProcW(hwnd, msg, wp, lp),
     }
 }
 
 unsafe fn on_create(hwnd: HWND, lp: LPARAM) -> LRESULT {
     let cs   = &*(lp as *const CreateStructW);
-    let init = &*(cs.lp_create_params as *const [i32; 4]);
+    let init = &*(cs.lp_create_params as *const [i32; 3]);
     let warmth_k   = init[0];
     let bright_pct = init[1];
-    let cursor_pct = init[2];
-    let following  = init[3] != 0;
+    let following  = init[2] != 0;
 
     let inst  = GetModuleHandleW(std::ptr::null());
     let font  = GetStockObject(DEFAULT_GUI_FONT);
@@ -354,38 +378,86 @@ unsafe fn on_create(hwnd: HWND, lp: LPARAM) -> LRESULT {
         EnableWindow(sb, 0);
     }
 
-    // ── Cursor brightness ─────────────────────────────────────────────────────
-    lbl!("Cursor  (red mode)", 20, 223, 200, 20);
-    let vc = val!(ID_VC, 340, 223, 100, 20);
-    let sc = slider!(ID_SC, 20, 250, 420);
-    SendMessageW(sc, TBM_SETRANGE, 1,
-        CURSOR_MIN as LPARAM | ((CURSOR_MAX as LPARAM) << 16));
-    SendMessageW(sc, TBM_SETPOS, 1, cursor_pct as LPARAM);
-    SendMessageW(sc, TBM_SETLINESIZE, 0, 1);
-    SendMessageW(sc, TBM_SETPAGESIZE, 0, 10);
+    // ── Red mode swatches ───────────────────────────────────────────────────────
+    // One owner-drawn circle per red mode. Clicking one turns that mode on in the
+    // running app, so the keyboard shortcut is not the only way in. The active one
+    // gets a ring; we learn which that is by asking the running app.
+    lbl!("Red mode", 20, 210, 200, 20);
+    let active_mode = crate::runtime::current_red_mode();
+    let mut swatches = [std::ptr::null_mut(); SWATCH_COUNT];
+    for (i, slot) in swatches.iter_mut().enumerate() {
+        let x = 40 + i as i32 * 100;
+        *slot = CreateWindowExW(0, btc.as_ptr(), std::ptr::null(),
+            child | WS_TABSTOP | BS_OWNERDRAW,
+            x, 238, 44, 44, hwnd, mk(ID_SWATCH_BASE + i), inst, std::ptr::null_mut());
+        // A centered caption beneath each circle.
+        let l = CreateWindowExW(0, sc.as_ptr(), wide(SWATCH_LABELS[i]).as_ptr(),
+            child | SS_CENTER, x - 8, 286, 60, 18, hwnd, std::ptr::null_mut(), inst, std::ptr::null_mut());
+        SendMessageW(l, WM_SETFONT, font as usize, 1);
+    }
 
     // ── Buttons ───────────────────────────────────────────────────────────────
-    btn!(ID_SAVE,   "Save",   280, 285, 75);
-    btn!(ID_CANCEL, "Cancel", 363, 285, 77);
+    btn!(ID_SAVE,   "Save",   280, 320, 75);
+    btn!(ID_CANCEL, "Cancel", 363, 320, 77);
 
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(Box::new(State {
-        sw, sb, sc, vw, vb, vc, rb_follow, rb_hold,
+        sw, sb, vw, vb, rb_follow, rb_hold, swatches, active_mode,
         restore: ScreenTarget {
             warmth_kelvin: warmth_k as f32,
             brightness: bright_pct as f32 / 100.0,
         },
         saved: false,
-        cursor_touched: false,
     })) as isize);
 
-    apply_preview(hwnd, std::ptr::null_mut());
+    apply_preview(hwnd);
     0
+}
+
+/// Paint one red-mode swatch: a filled circle in its color, ringed darker when it
+/// is the mode currently on. Corners are cleared to the window color first so the
+/// owner-drawn button has no leftover background.
+unsafe fn on_draw_item(hwnd: HWND, lp: LPARAM) {
+    let di = &*(lp as *const DrawItem);
+    let index = (di.ctl_id as usize).wrapping_sub(ID_SWATCH_BASE);
+    if index >= SWATCH_COUNT {
+        return;
+    }
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const State;
+    let active = if ptr.is_null() { usize::MAX } else { (*ptr).active_mode };
+
+    FillRect(di.h_dc, &di.rc_item, GetStockObject(WHITE_BRUSH));
+
+    let rc = &di.rc_item;
+    let (l, t, r, b) = (rc.left + 4, rc.top + 4, rc.right - 4, rc.bottom - 4);
+    let brush = CreateSolidBrush(SWATCH_COLORS[index]);
+    let (pen_w, pen_c) = if active == index { (3, 0x0020_2020) } else { (1, 0x00A0_A0A0) };
+    let pen = CreatePen(PS_SOLID, pen_w, pen_c);
+    let old_brush = SelectObject(di.h_dc, brush);
+    let old_pen = SelectObject(di.h_dc, pen);
+    Ellipse(di.h_dc, l, t, r, b);
+    SelectObject(di.h_dc, old_brush);
+    SelectObject(di.h_dc, old_pen);
+    DeleteObject(brush);
+    DeleteObject(pen);
 }
 
 unsafe fn on_command(hwnd: HWND, id: usize) -> LRESULT {
     let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut State;
     if ptr.is_null() { return 0; }
     let state = &mut *ptr;
+
+    // A red-mode swatch: tell the running app to switch, remember which is active,
+    // and repaint the swatches so the ring moves to the one just picked.
+    if id >= ID_SWATCH_BASE && id < ID_SWATCH_BASE + SWATCH_COUNT {
+        let index = id - ID_SWATCH_BASE;
+        crate::runtime::request_red_mode(index);
+        state.active_mode = index;
+        for &sw in &state.swatches {
+            InvalidateRect(sw, std::ptr::null(), 1);
+        }
+        return 0;
+    }
+
     match id {
         // Switching modes greys or wakes the warmth/brightness sliders. When
         // following, snap them to the day curve's value for the current time so
@@ -399,20 +471,19 @@ unsafe fn on_command(hwnd: HWND, id: usize) -> LRESULT {
             let bright_pct = (t.brightness * 100.0).clamp(BRIGHT_MIN as f32, BRIGHT_MAX as f32) as i32;
             SendMessageW(state.sw, TBM_SETPOS, 1, warmth_k as LPARAM);
             SendMessageW(state.sb, TBM_SETPOS, 1, bright_pct as LPARAM);
-            apply_preview(hwnd, std::ptr::null_mut());
+            apply_preview(hwnd);
         }
         ID_RB_HOLD => {
             EnableWindow(state.sw, 1);
             EnableWindow(state.sb, 1);
-            apply_preview(hwnd, std::ptr::null_mut());
+            apply_preview(hwnd);
         }
         ID_SAVE => {
             let following = SendMessageW(state.rb_follow, BM_GETCHECK, 0, 0) as usize == BST_CHECKED;
-            let cursor    = SendMessageW(state.sc, TBM_GETPOS, 0, 0) as f32 / 100.0;
             state.saved = true;
             let mut config = Config::load();
             if following {
-                // Follow the day: restore the built-in multi-point day curve so the
+                // Day cycle: restore the built-in multi-point day curve so the
                 // cycle runs, rather than flattening it to a single held value.
                 let defaults = Config::default();
                 config.warmth     = defaults.warmth;
@@ -423,7 +494,6 @@ unsafe fn on_command(hwnd: HWND, id: usize) -> LRESULT {
                 config.warmth     = Curve::new(vec![(0.0, warmth)]);
                 config.brightness = Curve::new(vec![(0.0, bright)]);
             }
-            config.cursor_level = cursor;
             config.save();
             DestroyWindow(hwnd);
         }
@@ -440,45 +510,28 @@ unsafe fn on_destroy(hwnd: HWND) -> LRESULT {
         if !state.saved {
             crate::display::preview(state.restore);
         }
-        // If we previewed the cursor, put the normal one back. The running app
-        // re-applies the saved cursor brightness on its next tick if red mode is on.
-        if state.cursor_touched {
-            crate::display::restore_cursor();
-        }
     }
     PostQuitMessage(0);
     0
 }
 
 /// Read the sliders, update the value labels next to them, and push the current
-/// warmth + brightness to the screen so the preview is always live. `scrolled` is
-/// the control the user just dragged (or null for a programmatic refresh); when it
-/// is the cursor slider we also swap the live cursor so its brightness is visible.
-unsafe fn apply_preview(hwnd: HWND, scrolled: HWND) {
-    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut State;
+/// warmth + brightness to the screen so the preview is always live.
+unsafe fn apply_preview(hwnd: HWND) {
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const State;
     if ptr.is_null() { return; }
-    let state = &mut *ptr;
+    let state = &*ptr;
 
     let warmth = SendMessageW(state.sw, TBM_GETPOS, 0, 0) as i32;
     let bright = SendMessageW(state.sb, TBM_GETPOS, 0, 0) as i32;
-    let cursor = SendMessageW(state.sc, TBM_GETPOS, 0, 0) as i32;
 
     SetWindowTextW(state.vw, wide(&format!("{} K", warmth)).as_ptr());
     SetWindowTextW(state.vb, wide(&format!("{}%", bright)).as_ptr());
-    SetWindowTextW(state.vc, wide(&format!("{}%", cursor)).as_ptr());
 
     crate::display::preview(ScreenTarget {
         warmth_kelvin: warmth as f32,
         brightness: bright as f32 / 100.0,
     });
-
-    // Only touch the cursor when its own slider moved, so the pointer does not
-    // flicker while dragging warmth or brightness. Once touched, we remember to
-    // put the normal cursor back when the window closes.
-    if !scrolled.is_null() && scrolled == state.sc {
-        state.cursor_touched = true;
-        crate::display::preview_cursor(cursor as f32 / 100.0);
-    }
 }
 
 fn local_hour() -> f32 {

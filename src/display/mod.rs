@@ -26,9 +26,6 @@ pub trait Display {
     /// Move the red brightness up or down by `delta` and show it right away, so a
     /// hotkey can dim or lift the red while it is on.
     fn nudge_red_level(&mut self, delta: f32);
-    /// Set how bright the cursor is in red mode. Takes effect immediately if red
-    /// mode is currently on, otherwise waits until the next mode switch.
-    fn set_cursor_level(&mut self, _level: f32) {}
 }
 
 /// Hand back the display driver for whatever operating system we are on, ready
@@ -53,21 +50,6 @@ pub fn active() -> Box<dyn Display> {
 #[cfg(target_os = "windows")]
 pub fn preview(target: ScreenTarget) {
     windows::apply_target_to_screen(&target);
-}
-
-/// Swap in a red cursor at the given brightness so the settings cursor slider
-/// shows its effect live as it is dragged. Uses a mid, monochrome-style tint as a
-/// stand-in, since the setting is a brightness rather than a specific mode.
-#[cfg(target_os = "windows")]
-pub fn preview_cursor(level: f32) {
-    cursor::swap_red(level.clamp(0.05, 1.0), 80.0, 40.0);
-}
-
-/// Put the normal cursor back after a cursor preview. The running app re-applies
-/// the saved cursor brightness on its next tick if a red mode is on.
-#[cfg(target_os = "windows")]
-pub fn restore_cursor() {
-    cursor::restore();
 }
 
 /// Force the screen and cursor back to normal. A safety valve for the rare case

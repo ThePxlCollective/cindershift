@@ -22,10 +22,10 @@ use std::mem;
 /// than blasting the screen at full red. The brightness hotkeys will move this.
 const DEFAULT_RED_LEVEL: f32 = 0.2;
 
-/// How bright the red cursor is, from 0.0 to 1.0. Kept apart from the screen's
-/// red level and set higher, so the pointer stays visible against the background.
-/// A slider will move this.
-const DEFAULT_CURSOR_LEVEL: f32 = 0.7;
+/// How bright the recolored cursor is, from 0.0 to 1.0. Fixed rather than a
+/// setting: the cursor needs to stay clearly visible against the screen, and each
+/// mode gives it its own tint so it always suits the background it sits on.
+const CURSOR_BRIGHTNESS: f32 = 1.0;
 
 /// A gamma ramp holds 256 levels for each of the red, green, and blue channels,
 /// laid out one channel after another.
@@ -90,8 +90,6 @@ pub struct WindowsDisplay {
     ready: bool,
     /// How bright the red modes come out. See `DEFAULT_RED_LEVEL`.
     red_level: f32,
-    /// How bright the red cursor comes out. See `DEFAULT_CURSOR_LEVEL`.
-    cursor_level: f32,
     /// Whether the system cursor is currently swapped for a red one, so we know
     /// to put it back.
     cursor_red: bool,
@@ -121,7 +119,6 @@ impl WindowsDisplay {
                 uninitialize,
                 ready,
                 red_level: DEFAULT_RED_LEVEL,
-                cursor_level: DEFAULT_CURSOR_LEVEL,
                 cursor_red: false,
                 red_mode: RedMode::Off,
             }
@@ -141,16 +138,16 @@ impl WindowsDisplay {
                 }
             }
             RedMode::Monochrome => {
-                super::cursor::swap_red(self.cursor_level, 80.0, 40.0);
+                super::cursor::swap_red(CURSOR_BRIGHTNESS, 80.0, 40.0);
                 self.cursor_red = true;
             }
             RedMode::Pure => {
-                super::cursor::swap_red(self.cursor_level, 20.0, 20.0);
+                super::cursor::swap_red(CURSOR_BRIGHTNESS, 20.0, 20.0);
                 self.cursor_red = true;
             }
             RedMode::Amber => {
                 // A warm amber cursor to sit against the warm amber screen.
-                super::cursor::swap_red(self.cursor_level, 120.0, 30.0);
+                super::cursor::swap_red(CURSOR_BRIGHTNESS, 150.0, 25.0);
                 self.cursor_red = true;
             }
         }
@@ -206,15 +203,6 @@ impl Display for WindowsDisplay {
             RedMode::Amber => amber_red(self.red_level),
         };
         self.apply_effect(&effect);
-    }
-
-    fn set_cursor_level(&mut self, level: f32) {
-        self.cursor_level = level.clamp(0.05, 1.0);
-        // If red mode is on right now, re-swap the cursor immediately so the
-        // new brightness shows without waiting for the next mode toggle.
-        if self.cursor_red {
-            self.follow_with_cursor(self.red_mode);
-        }
     }
 }
 
@@ -382,8 +370,11 @@ fn monochrome_red(level: f32) -> ColorEffect {
 /// blue ride along, so the screen glows amber and stays readable. The amber tint
 /// (green 0.25, blue 0.06 of red) matches the warm amber the old tool used.
 fn amber_red(level: f32) -> ColorEffect {
-    const AMBER_G: f32 = 0.25;
-    const AMBER_B: f32 = 0.06;
+    // A generous green share (and a whisper of blue) pulls the fold well away from
+    // saturated red into a clear warm amber, so it reads as its own mode rather
+    // than a slightly-off red.
+    const AMBER_G: f32 = 0.60;
+    const AMBER_B: f32 = 0.05;
     // Each input channel's contribution to overall brightness, scaled by level.
     let lr = 0.299 * level;
     let lg = 0.587 * level;
