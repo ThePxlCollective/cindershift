@@ -17,10 +17,10 @@ use crate::schedule::ScreenTarget;
 use std::ffi::c_void;
 use std::mem;
 
-/// How bright the red modes are, from 0.0 (off) to 1.0 (full strength). Real red
-/// light is meant to be dim and easy on the eyes, so the default sits low rather
-/// than blasting the screen at full red. The brightness hotkeys will move this.
-const DEFAULT_RED_LEVEL: f32 = 0.2;
+/// The red modes are applied at full strength; how dim the screen ends up is set
+/// by the one screen brightness (the settings slider and the up/down hotkeys),
+/// which the gamma ramp applies underneath the red color transform.
+const RED_STRENGTH: f32 = 1.0;
 
 /// How bright the recolored cursor is, from 0.0 to 1.0. Fixed rather than a
 /// setting: the cursor needs to stay clearly visible against the screen, and each
@@ -88,8 +88,6 @@ pub struct WindowsDisplay {
     /// Whether the Magnification runtime started cleanly. Without it the red modes
     /// do nothing, so we check before leaning on them.
     ready: bool,
-    /// How bright the red modes come out. See `DEFAULT_RED_LEVEL`.
-    red_level: f32,
     /// Whether the system cursor is currently swapped for a red one, so we know
     /// to put it back.
     cursor_red: bool,
@@ -118,7 +116,6 @@ impl WindowsDisplay {
                 set_effect,
                 uninitialize,
                 ready,
-                red_level: DEFAULT_RED_LEVEL,
                 cursor_red: false,
                 red_mode: RedMode::Off,
             }
@@ -184,25 +181,12 @@ impl Display for WindowsDisplay {
         self.red_mode = mode;
         let effect = match mode {
             RedMode::Off => identity(),
-            RedMode::Pure => pure_red(self.red_level),
-            RedMode::Monochrome => monochrome_red(self.red_level),
-            RedMode::Amber => amber_red(self.red_level),
+            RedMode::Pure => pure_red(RED_STRENGTH),
+            RedMode::Monochrome => monochrome_red(RED_STRENGTH),
+            RedMode::Amber => amber_red(RED_STRENGTH),
         };
         self.apply_effect(&effect);
         self.follow_with_cursor(mode);
-    }
-
-    fn nudge_red_level(&mut self, delta: f32) {
-        self.red_level = (self.red_level + delta).clamp(0.05, 1.0);
-        // Reapply the current mode's effect so the new brightness shows at once.
-        // The cursor keeps its own level, so it does not need redoing here.
-        let effect = match self.red_mode {
-            RedMode::Off => identity(),
-            RedMode::Pure => pure_red(self.red_level),
-            RedMode::Monochrome => monochrome_red(self.red_level),
-            RedMode::Amber => amber_red(self.red_level),
-        };
-        self.apply_effect(&effect);
     }
 }
 

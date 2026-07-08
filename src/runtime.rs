@@ -161,15 +161,21 @@ mod windows {
             ok
         };
 
+        // A running brightness nudge from the up/down hotkeys, folded into the
+        // screen brightness on top of the curve. This is the *same* screen
+        // brightness the settings slider controls, so the keys and the slider
+        // always mean the same thing.
+        let mut bright_trim: f32 = 0.0;
+
         // Set the screen for right now, then keep it current on a one minute timer.
-        apply_cycle(&mut display, &config);
+        apply_cycle(&mut display, &config, bright_trim);
         // SAFETY: a thread timer that posts WM_TIMER onto this queue every minute.
         let timer = unsafe { SetTimer(std::ptr::null_mut(), 0, CYCLE_MS, std::ptr::null()) };
 
         println!("Cindershift is running. Warmth and brightness follow the time of day.");
         println!("  Ctrl+Alt+R          cycle red mode (off, readable red, pure red, amber)");
-        println!("  Ctrl+Alt+Up         less dim");
-        println!("  Ctrl+Alt+Down       more dim");
+        println!("  Ctrl+Alt+Up         brighter");
+        println!("  Ctrl+Alt+Down       dimmer");
         println!("  Ctrl+Alt+Q          quit and restore");
         if !all_registered {
             println!("Note: one or more hotkeys were already in use by another app.");
@@ -201,8 +207,14 @@ mod windows {
                         CURRENT_MODE.store(mode.index() as u32, Ordering::SeqCst);
                         println!("Red mode: {mode:?}");
                     }
-                    ID_BRIGHTER => display.nudge_red_level(STEP),
-                    ID_DIMMER => display.nudge_red_level(-STEP),
+                    ID_BRIGHTER => {
+                        bright_trim = (bright_trim + STEP).clamp(-1.0, 1.0);
+                        apply_cycle(&mut display, &config, bright_trim);
+                    }
+                    ID_DIMMER => {
+                        bright_trim = (bright_trim - STEP).clamp(-1.0, 1.0);
+                        apply_cycle(&mut display, &config, bright_trim);
+                    }
                     ID_QUIT => break,
                     _ => {}
                 },
@@ -215,7 +227,7 @@ mod windows {
                 }
                 WM_TIMER => {
                     config = Config::load();
-                    apply_cycle(&mut display, &config);
+                    apply_cycle(&mut display, &config, bright_trim);
                 }
                 _ => {}
             }
@@ -244,8 +256,10 @@ mod windows {
 
     /// Set the screen's warmth and brightness to match the daily curves right now,
     /// and sync cursor brightness from config in case it changed.
-    fn apply_cycle(display: &mut Box<dyn Display>, config: &Config) {
-        let target = target_at(&config.warmth, &config.brightness, local_hour());
+    fn apply_cycle(display: &mut Box<dyn Display>, config: &Config, bright_trim: f32) {
+        let mut target = target_at(&config.warmth, &config.brightness, local_hour());
+        // Fold the up/down brightness nudge into the curve's brightness.
+        target.brightness = (target.brightness + bright_trim).clamp(0.0, 1.0);
         display.apply(target);
     }
 

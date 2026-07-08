@@ -23,9 +23,6 @@ pub trait Display {
     fn apply(&mut self, target: ScreenTarget);
     /// Switch the on demand red light mode.
     fn set_red_mode(&mut self, mode: RedMode);
-    /// Move the red brightness up or down by `delta` and show it right away, so a
-    /// hotkey can dim or lift the red while it is on.
-    fn nudge_red_level(&mut self, delta: f32);
 }
 
 /// Hand back the display driver for whatever operating system we are on, ready

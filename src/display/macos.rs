@@ -31,8 +31,4 @@ impl Display for MacDisplay {
         // TODO: monochrome uses a full screen color transform, pure zeroes the
         // green and blue channels in the gamma table.
     }
-
-    fn nudge_red_level(&mut self, _delta: f32) {
-        // TODO: adjust and reapply once the macOS red modes are wired up.
-    }
 }
