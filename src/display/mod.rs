@@ -23,20 +23,33 @@ pub trait Display {
     fn apply(&mut self, target: ScreenTarget);
     /// Switch the on demand red light mode.
     fn set_red_mode(&mut self, mode: RedMode);
+    /// Move the red brightness up or down by `delta` and show it right away, so a
+    /// hotkey can dim or lift the red while it is on.
+    fn nudge_red_level(&mut self, delta: f32);
 }
 
-/// Hand back the display driver for whatever operating system we are on.
+/// Hand back the display driver for whatever operating system we are on, ready
+/// for the rest of the app to use without knowing which one it got.
 #[cfg(target_os = "windows")]
-pub fn active() -> impl Display {
-    windows::WindowsDisplay::new()
+pub fn active() -> Box<dyn Display> {
+    Box::new(windows::WindowsDisplay::new())
 }
 
 #[cfg(target_os = "macos")]
-pub fn active() -> impl Display {
-    macos::MacDisplay::new()
+pub fn active() -> Box<dyn Display> {
+    Box::new(macos::MacDisplay::new())
 }
 
 #[cfg(target_os = "linux")]
-pub fn active() -> impl Display {
-    linux::LinuxDisplay::new()
+pub fn active() -> Box<dyn Display> {
+    Box::new(linux::LinuxDisplay::new())
+}
+
+/// Force the screen and cursor back to normal. A safety valve for the rare case
+/// where something left a mode on, reachable from the command line as `reset`.
+#[cfg(target_os = "windows")]
+pub fn reset() {
+    cursor::restore();
+    let mut display = windows::WindowsDisplay::new();
+    display.set_red_mode(RedMode::Off);
 }

@@ -31,6 +31,10 @@ Cindershift dims in software instead of leaning on your monitor's own brightness
 
 This is early. The layout of the app is in place and the daily schedule logic works. From here I'm building out the display hookup for each operating system, the settings window with the curve editor, and the global hotkeys. Downloads for Windows, macOS, and Linux will show up on the releases page once there is something worth installing.
 
+## How it started
+
+There was a rougher first version of this, a small C# app called RedMode that could never quite get the red right. If you want the backstory on what it did, why it fell short, and how that led here, it's in [HISTORY.md](HISTORY.md).
+
 ## License
 
 MIT. Do what you want with it.

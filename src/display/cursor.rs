@@ -16,10 +16,36 @@ use std::mem::size_of;
 /// An opaque Windows handle, here a cursor, bitmap, or device context.
 type Handle = *mut c_void;
 
-// The system cursors we recolor. Starting with the plain arrow, the one people
-// stare at most; the others can join the list once the arrow looks right.
-const OCR_NORMAL: u16 = 32512;
-const RECOLORED: [u16; 1] = [OCR_NORMAL];
+// The system cursors we recolor. These cover the shapes people actually see day
+// to day: the arrow, the text beam, the link hand, the resize arrows, and so on.
+// The animated busy cursors are left alone, since recoloring a single frame of an
+// animation looks worse than leaving it.
+const OCR_NORMAL: u16 = 32512; // arrow
+const OCR_IBEAM: u16 = 32513; // text
+const OCR_CROSS: u16 = 32515; // crosshair
+const OCR_UP: u16 = 32516; // vertical arrow
+const OCR_SIZE_NWSE: u16 = 32642; // resize, top left to bottom right
+const OCR_SIZE_NESW: u16 = 32643; // resize, top right to bottom left
+const OCR_SIZE_WE: u16 = 32644; // resize, left and right
+const OCR_SIZE_NS: u16 = 32645; // resize, up and down
+const OCR_SIZE_ALL: u16 = 32646; // move
+const OCR_NO: u16 = 32648; // not allowed
+const OCR_HAND: u16 = 32649; // link hand
+const OCR_HELP: u16 = 32651; // arrow with question mark
+const RECOLORED: [u16; 12] = [
+    OCR_NORMAL,
+    OCR_IBEAM,
+    OCR_CROSS,
+    OCR_UP,
+    OCR_SIZE_NWSE,
+    OCR_SIZE_NESW,
+    OCR_SIZE_WE,
+    OCR_SIZE_NS,
+    OCR_SIZE_ALL,
+    OCR_NO,
+    OCR_HAND,
+    OCR_HELP,
+];
 
 // The red cursor's lightest color: a soft pink red. The extra green and blue
 // lift it to a lighter hue than the pure red screen, so it stands out by color

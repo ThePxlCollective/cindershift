@@ -158,6 +158,18 @@ impl Display for WindowsDisplay {
         self.apply_effect(&effect);
         self.follow_with_cursor(mode);
     }
+
+    fn nudge_red_level(&mut self, delta: f32) {
+        self.red_level = (self.red_level + delta).clamp(0.05, 1.0);
+        // Reapply the current mode's effect so the new brightness shows at once.
+        // The cursor keeps its own level, so it does not need redoing here.
+        let effect = match self.red_mode {
+            RedMode::Off => identity(),
+            RedMode::Pure => pure_red(self.red_level),
+            RedMode::Monochrome => monochrome_red(self.red_level),
+        };
+        self.apply_effect(&effect);
+    }
 }
 
 impl Drop for WindowsDisplay {
