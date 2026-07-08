@@ -347,6 +347,7 @@ mod windows {
         if config.brightness.points().len() == 1 {
             let updated = (config.brightness.points()[0].value + step).clamp(0.0, 1.0);
             config.brightness = Curve::new(vec![(0.0, updated)]);
+            config.const_bright = updated; // keep the remembered Constant value in step
             config.save();
             *trim = 0.0;
         } else {
@@ -361,6 +362,7 @@ mod windows {
         if config.warmth.points().len() == 1 {
             let updated = (config.warmth.points()[0].value + step).clamp(WARM_MIN, WARM_MAX);
             config.warmth = Curve::new(vec![(0.0, updated)]);
+            config.const_warmth = updated; // keep the remembered Constant value in step
             config.save();
             *trim = 0.0;
         } else {

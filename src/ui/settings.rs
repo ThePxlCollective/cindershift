@@ -298,10 +298,10 @@ extern "system" {
 
 pub fn open() {
     let config = Config::load();
-    let target = target_at(&config.warmth, &config.brightness, local_hour());
-    let warmth = (target.warmth_kelvin as i32).clamp(WARMTH_MIN, WARMTH_MAX);
-    let bright = (target.brightness * 100.0) as i32;
-    let bright = bright.clamp(BRIGHT_MIN, BRIGHT_MAX);
+    // Seed the sliders from the remembered Constant values, so switching to
+    // Constant always shows what was last set there (not the day curve).
+    let warmth = (config.const_warmth as i32).clamp(WARMTH_MIN, WARMTH_MAX);
+    let bright = ((config.const_bright * 100.0) as i32).clamp(BRIGHT_MIN, BRIGHT_MAX);
     // A multi-point curve is a live day cycle; a single point is a held constant.
     let day_cycle = (config.warmth.points().len() > 1) as i32;
 
@@ -386,6 +386,11 @@ unsafe fn on_create(hwnd: HWND, lp: LPARAM) -> LRESULT {
         DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, wide("Segoe UI").as_ptr(),
     );
 
+    // Restore-on-cancel is the value on screen right now (the day curve or the held
+    // constant), which is not the same as the Constant slider seed in Day cycle.
+    let config = Config::load();
+    let now = target_at(&config.warmth, &config.brightness, local_hour());
+
     let state = Box::new(State {
         day_cycle: init[2] != 0,
         warmth: init[0],
@@ -394,7 +399,7 @@ unsafe fn on_create(hwnd: HWND, lp: LPARAM) -> LRESULT {
         drag: HIT_NONE,
         hovered: HIT_NONE,
         page: PAGE_MAIN,
-        bindings: Config::load().bindings,
+        bindings: config.bindings,
         capturing: None,
         last_bright: crate::runtime::current_bright(),
         last_warmth: crate::runtime::current_warmth(),
@@ -403,8 +408,8 @@ unsafe fn on_create(hwnd: HWND, lp: LPARAM) -> LRESULT {
         f_value: mkfont(-16, 600),
         f_small: mkfont(-13, 400),
         restore: ScreenTarget {
-            warmth_kelvin: init[0] as f32,
-            brightness: init[1] as f32 / 100.0,
+            warmth_kelvin: now.warmth_kelvin,
+            brightness: now.brightness,
         },
         saved: false,
     });
@@ -642,7 +647,10 @@ unsafe fn on_timer(hwnd: HWND) {
         changed = true;
     }
 
-    if state.drag == HIT_NONE {
+    // Only sync the sliders in Constant mode. In Day cycle the runtime's values are
+    // the day curve (and would clobber the remembered Constant values), and the
+    // sliders are locked anyway. Never sync while dragging a slider here.
+    if state.drag == HIT_NONE && !state.day_cycle {
         let rb = crate::runtime::current_bright();
         if rb != state.last_bright {
             state.last_bright = rb;
@@ -703,6 +711,9 @@ unsafe fn on_lbutton_up(hwnd: HWND) {
 
 unsafe fn save(state: &mut State) {
     let mut config = Config::load();
+    // Always remember the Constant values so they survive Day cycle.
+    config.const_warmth = state.warmth as f32;
+    config.const_bright = state.bright as f32 / 100.0;
     if state.day_cycle {
         let d = Config::default();
         config.warmth     = d.warmth;

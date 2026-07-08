@@ -27,6 +27,11 @@ pub struct Config {
     pub warmth: Curve,
     /// Screen brightness from 0.0 (dimmest) to 1.0 (full) across the day.
     pub brightness: Curve,
+    /// The warmth (Kelvin) and brightness (0.0–1.0) to hold in Constant mode.
+    /// Kept even while Day cycle is active so switching back to Constant restores
+    /// exactly what was last set, rather than whatever the day curve happened to be.
+    pub const_warmth: f32,
+    pub const_bright: f32,
     /// Which key or mouse button triggers each action.
     pub bindings: Bindings,
 }
@@ -39,6 +44,12 @@ struct ConfigFile {
     warmth: Vec<[f32; 2]>,
     /// Brightness curve as `[[hour, value], ...]` where value is 0.0–1.0.
     brightness: Vec<[f32; 2]>,
+    /// Remembered Constant-mode values. Absent in an old config; then we seed them
+    /// from the curve if it is a single point, or sensible neutrals otherwise.
+    #[serde(default)]
+    const_warmth: Option<f32>,
+    #[serde(default)]
+    const_bright: Option<f32>,
     /// Key bindings. Absent (an old config) means "use the defaults"; present but
     /// empty means the user really has nothing bound.
     #[serde(default)]
@@ -81,10 +92,20 @@ impl Config {
                 b
             }
         };
+        // Seed the remembered Constant values from the file, or from the curve when
+        // it is a single held point, or neutral defaults.
+        let const_warmth = file.const_warmth.unwrap_or_else(|| {
+            if file.warmth.len() == 1 { file.warmth[0][1] } else { 6500.0 }
+        });
+        let const_bright = file.const_bright.unwrap_or_else(|| {
+            if file.brightness.len() == 1 { file.brightness[0][1] } else { 0.8 }
+        });
         Some(Config {
             location: None,
             warmth: Curve::new(file.warmth.iter().map(|p| (p[0], p[1])).collect()),
             brightness: Curve::new(file.brightness.iter().map(|p| (p[0], p[1])).collect()),
+            const_warmth,
+            const_bright,
             bindings,
         })
     }
@@ -97,6 +118,8 @@ impl Config {
         let file = ConfigFile {
             warmth: self.warmth.points().iter().map(|p| [p.hour, p.value]).collect(),
             brightness: self.brightness.points().iter().map(|p| [p.hour, p.value]).collect(),
+            const_warmth: Some(self.const_warmth),
+            const_bright: Some(self.const_bright),
             bindings: Some(self.bindings.entries().iter().map(|(a, c)| BindingRow {
                 action: a.id().to_string(),
                 ctrl: c.ctrl, alt: c.alt, shift: c.shift, vk: c.vk,
@@ -135,6 +158,8 @@ impl Default for Config {
                 (20.0, 0.80), // evening, easing down
                 (22.0, 0.50), // night, low
             ]),
+            const_warmth: 6500.0,
+            const_bright: 0.8,
             bindings: Bindings::default(),
         }
     }
