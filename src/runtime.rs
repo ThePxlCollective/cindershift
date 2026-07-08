@@ -106,7 +106,7 @@ mod windows {
     /// starts the daily cycle, waits, and restores the screen on the way out.
     pub fn run() {
         let mut display = display::active();
-        let config = Config::default();
+        let mut config = Config::load();
         let combo = MOD_CONTROL | MOD_ALT | MOD_NO_REPEAT;
         let combo_repeat = MOD_CONTROL | MOD_ALT;
 
@@ -154,7 +154,10 @@ mod windows {
                     ID_QUIT => break,
                     _ => {}
                 },
-                WM_TIMER => apply_cycle(&mut display, &config),
+                WM_TIMER => {
+                    config = Config::load();
+                    apply_cycle(&mut display, &config);
+                }
                 _ => {}
             }
         }

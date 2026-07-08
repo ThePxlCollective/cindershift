@@ -3,16 +3,16 @@
 //! With no arguments Cindershift starts running: it shifts the screen's warmth
 //! and brightness through the day, registers its hotkeys, and holds whatever mode
 //! you pick until you quit. A few small subcommands help alongside it:
+//!   settings       open the curve editor to adjust warmth and brightness
+//!   install        copy this binary to a stable location and enable autostart
 //!   schedule       print how the day's warmth and brightness curve would look
 //!   autostart ...  turn launch-at-login on, off, or show its status
 //!   reset          force the screen and cursor back to normal
 
-// The app is still being wired up one module at a time. Some of the scaffolding
-// is defined a step ahead of being called, so we quiet the unused warnings until
-// those pieces are connected.
 #![allow(dead_code)]
 
 mod autostart;
+mod color;
 mod config;
 mod display;
 mod hotkeys;
@@ -20,6 +20,7 @@ mod redmode;
 mod runtime;
 mod schedule;
 mod tray;
+mod ui;
 
 use config::Config;
 use schedule::target_at;
@@ -27,6 +28,8 @@ use schedule::target_at;
 fn main() {
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
+        Some("settings") => settings_command(),
+        Some("install") => install_command(),
         Some("schedule") => print_schedule(),
         Some("reset") => runtime::reset(),
         Some("autostart") => autostart_command(args.next().as_deref()),
@@ -34,7 +37,55 @@ fn main() {
     }
 }
 
-/// Handle `cindershift autostart on|off|status`.
+fn settings_command() {
+    ui::settings::open();
+}
+
+/// Copy this binary to %LOCALAPPDATA%\Cindershift\ and register it for autostart.
+/// Build with `cargo build --release` first for a small, fast binary.
+fn install_command() {
+    let exe = match std::env::current_exe() {
+        Ok(p) => p,
+        Err(_) => {
+            println!("Could not find the current binary path.");
+            return;
+        }
+    };
+
+    #[cfg(debug_assertions)]
+    println!("Note: this is a debug build. Run `cargo build --release` first for a smaller, faster install.");
+
+    let local_appdata = match std::env::var("LOCALAPPDATA") {
+        Ok(p) => p,
+        Err(_) => {
+            println!("Could not find %LOCALAPPDATA%.");
+            return;
+        }
+    };
+
+    let install_dir = std::path::Path::new(&local_appdata).join("Cindershift");
+    let install_path = install_dir.join("cindershift.exe");
+
+    if let Err(e) = std::fs::create_dir_all(&install_dir) {
+        println!("Could not create install directory: {e}");
+        return;
+    }
+
+    if let Err(e) = std::fs::copy(&exe, &install_path) {
+        println!("Could not copy binary: {e}");
+        return;
+    }
+
+    let path_str = install_path.to_string_lossy().into_owned();
+    if autostart::enable_path(&path_str) {
+        println!("Installed to {}", install_path.display());
+        println!("Cindershift will launch automatically when you log in.");
+    } else {
+        println!("Installed to {} but could not set autostart.", install_path.display());
+        println!("Run `cindershift autostart on` manually if you want launch-at-login.");
+    }
+}
+
 fn autostart_command(action: Option<&str>) {
     match action {
         Some("on") => {
@@ -61,7 +112,6 @@ fn autostart_command(action: Option<&str>) {
     }
 }
 
-/// Print how the screen would shift across the day with the default settings.
 fn print_schedule() {
     let config = Config::default();
     println!("How the screen would shift across the day with the default settings:");

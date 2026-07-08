@@ -35,6 +35,39 @@ impl Curve {
         Curve { points }
     }
 
+    pub fn points(&self) -> &[Point] {
+        &self.points
+    }
+
+    /// Move a control point by index. The hour is clamped between its neighbors
+    /// so the sorted order is always preserved and the index stays valid mid-drag.
+    pub fn drag_point(&mut self, index: usize, hour: f32, value: f32) {
+        if index >= self.points.len() {
+            return;
+        }
+        let min_h = if index > 0 { self.points[index - 1].hour + 0.05 } else { 0.0 };
+        let max_h = if index + 1 < self.points.len() {
+            self.points[index + 1].hour - 0.05
+        } else {
+            24.0
+        };
+        self.points[index].hour = hour.clamp(min_h, max_h);
+        self.points[index].value = value;
+    }
+
+    /// Add a point at the given time and value, keeping the list sorted.
+    pub fn add_point(&mut self, hour: f32, value: f32) {
+        self.points.push(Point { hour, value });
+        self.points.sort_by(|a, b| a.hour.partial_cmp(&b.hour).expect("hours are real numbers"));
+    }
+
+    /// Remove the point at `index`. Does nothing if only one point remains.
+    pub fn remove_point(&mut self, index: usize) {
+        if self.points.len() > 1 {
+            self.points.remove(index);
+        }
+    }
+
     /// The curve's value at a given time of day, where `hour` is 0.0 to 24.0.
     pub fn value_at(&self, hour: f32) -> f32 {
         let points = &self.points;

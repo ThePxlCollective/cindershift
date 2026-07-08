@@ -7,7 +7,7 @@
 //! removing it turns autostart back off.
 
 #[cfg(target_os = "windows")]
-pub use windows::{disable, enable, is_enabled};
+pub use windows::{disable, enable, enable_path, is_enabled};
 
 #[cfg(not(target_os = "windows"))]
 pub fn enable() -> bool {
@@ -46,14 +46,21 @@ mod windows {
         fn RegGetValueW(key: Handle, subkey: *const u16, value: *const u16, flags: u32, kind: *mut u32, data: *mut c_void, bytes: *mut u32) -> Status;
     }
 
-    /// Add Cindershift to the login startup list. Returns whether it worked.
+    /// Add Cindershift to the login startup list, pointing at the current binary.
+    /// Returns whether it worked.
     pub fn enable() -> bool {
         let exe = match std::env::current_exe() {
             Ok(path) => path,
             Err(_) => return false,
         };
+        enable_path(&exe.to_string_lossy())
+    }
+
+    /// Add Cindershift to the login startup list, pointing at an explicit path.
+    /// Used by the install command to register the stable release binary.
+    pub fn enable_path(path: &str) -> bool {
         // Quote the path so a space in it does not split the command.
-        let command = wide(&format!("\"{}\"", exe.display()));
+        let command = wide(&format!("\"{}\"", path));
         let subkey = wide(RUN_KEY);
         let value = wide(VALUE_NAME);
         let bytes = (command.len() * 2) as u32;

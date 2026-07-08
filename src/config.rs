@@ -7,6 +7,7 @@
 
 use crate::hotkeys::Bindings;
 use crate::schedule::Curve;
+use serde::{Deserialize, Serialize};
 
 /// Where the user is. This is used later to line the daily curve up with the real
 /// sunrise and sunset instead of fixed clock times.
@@ -28,6 +29,63 @@ pub struct Config {
     pub brightness: Curve,
     /// Which key or mouse button triggers each action.
     pub bindings: Bindings,
+}
+
+/// The on-disk format. Kept separate from Config so the public type does not
+/// need to derive serde traits (which would infect every nested type).
+#[derive(Serialize, Deserialize)]
+struct ConfigFile {
+    /// Warmth curve as `[[hour, kelvin], ...]`.
+    warmth: Vec<[f32; 2]>,
+    /// Brightness curve as `[[hour, value], ...]` where value is 0.0–1.0.
+    brightness: Vec<[f32; 2]>,
+}
+
+impl Config {
+    /// Load from `%APPDATA%\Cindershift\config.toml`, falling back to defaults
+    /// if the file is missing or cannot be parsed.
+    pub fn load() -> Self {
+        Self::try_load().unwrap_or_default()
+    }
+
+    fn try_load() -> Option<Self> {
+        let path = config_path()?;
+        let text = std::fs::read_to_string(path).ok()?;
+        let file: ConfigFile = toml::from_str(&text).ok()?;
+        if file.warmth.is_empty() || file.brightness.is_empty() {
+            return None;
+        }
+        Some(Config {
+            location: None,
+            warmth: Curve::new(file.warmth.iter().map(|p| (p[0], p[1])).collect()),
+            brightness: Curve::new(file.brightness.iter().map(|p| (p[0], p[1])).collect()),
+            bindings: Bindings::default(),
+        })
+    }
+
+    /// Save to `%APPDATA%\Cindershift\config.toml`. Returns whether it worked.
+    pub fn save(&self) -> bool {
+        let Some(path) = config_path() else {
+            return false;
+        };
+        let file = ConfigFile {
+            warmth: self.warmth.points().iter().map(|p| [p.hour, p.value]).collect(),
+            brightness: self.brightness.points().iter().map(|p| [p.hour, p.value]).collect(),
+        };
+        let text = match toml::to_string_pretty(&file) {
+            Ok(t) => t,
+            Err(_) => return false,
+        };
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        std::fs::write(path, text).is_ok()
+    }
+}
+
+fn config_path() -> Option<std::path::PathBuf> {
+    let appdata = std::env::var("APPDATA").ok()?;
+    Some(std::path::Path::new(&appdata).join("Cindershift").join("config.toml"))
 }
 
 impl Default for Config {
