@@ -26,6 +26,9 @@ pub trait Display {
     /// Move the red brightness up or down by `delta` and show it right away, so a
     /// hotkey can dim or lift the red while it is on.
     fn nudge_red_level(&mut self, delta: f32);
+    /// Set how bright the cursor is in red mode. Takes effect immediately if red
+    /// mode is currently on, otherwise waits until the next mode switch.
+    fn set_cursor_level(&mut self, _level: f32) {}
 }
 
 /// Hand back the display driver for whatever operating system we are on, ready

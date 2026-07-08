@@ -191,10 +191,12 @@ mod windows {
         println!("Screen and cursor restored.");
     }
 
-    /// Set the screen's warmth and brightness to match the daily curves right now.
+    /// Set the screen's warmth and brightness to match the daily curves right now,
+    /// and sync cursor brightness from config in case it changed.
     fn apply_cycle(display: &mut Box<dyn Display>, config: &Config) {
         let target = target_at(&config.warmth, &config.brightness, local_hour());
         display.apply(target);
+        display.set_cursor_level(config.cursor_level);
     }
 
     /// The current local time as an hour from 0.0 to 24.0.

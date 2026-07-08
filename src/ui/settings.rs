@@ -53,21 +53,27 @@ const ID_SAVE:   usize = 101;
 const ID_CANCEL: usize = 102;
 const ID_SW:     usize = 103; // slider warmth
 const ID_SB:     usize = 104; // slider brightness
+const ID_SC:     usize = 107; // slider cursor
 const ID_VW:     usize = 105; // value label warmth
 const ID_VB:     usize = 106; // value label brightness
+const ID_VC:     usize = 108; // value label cursor
 
 // Slider ranges
-const WARMTH_MIN: i32 = 1800;
-const WARMTH_MAX: i32 = 6500;
-const BRIGHT_MIN: i32 = 5;
-const BRIGHT_MAX: i32 = 100;
+const WARMTH_MIN:  i32 = 1800;
+const WARMTH_MAX:  i32 = 6500;
+const BRIGHT_MIN:  i32 = 5;
+const BRIGHT_MAX:  i32 = 100;
+const CURSOR_MIN:  i32 = 5;
+const CURSOR_MAX:  i32 = 100;
 
 struct State {
-    sw: HWND,             // warmth slider
-    sb: HWND,             // brightness slider
-    vw: HWND,             // warmth value label
-    vb: HWND,             // brightness value label
-    restore: ScreenTarget, // values at open time, to put back on cancel
+    sw: HWND,              // warmth slider
+    sb: HWND,              // brightness slider
+    sc: HWND,              // cursor brightness slider
+    vw: HWND,              // warmth value label
+    vb: HWND,              // brightness value label
+    vc: HWND,              // cursor value label
+    restore: ScreenTarget, // screen values at open time, put back on cancel
     saved: bool,
 }
 
@@ -151,8 +157,9 @@ pub fn open() {
     let config = Config::load();
     let hour   = local_hour();
     let target = target_at(&config.warmth, &config.brightness, hour);
-    let warmth_k   = target.warmth_kelvin.clamp(WARMTH_MIN as f32, WARMTH_MAX as f32) as i32;
-    let bright_pct = (target.brightness * 100.0).clamp(BRIGHT_MIN as f32, BRIGHT_MAX as f32) as i32;
+    let warmth_k    = target.warmth_kelvin.clamp(WARMTH_MIN as f32, WARMTH_MAX as f32) as i32;
+    let bright_pct  = (target.brightness * 100.0).clamp(BRIGHT_MIN as f32, BRIGHT_MAX as f32) as i32;
+    let cursor_pct  = (config.cursor_level * 100.0).clamp(CURSOR_MIN as f32, CURSOR_MAX as f32) as i32;
 
     unsafe {
         InitCommonControlsEx(&InitCCEx {
@@ -178,14 +185,14 @@ pub fn open() {
             h_icon_sm: std::ptr::null_mut(),
         });
 
-        // Size the window to a fixed 460×195 client area, centered on screen.
-        let mut rc = Rect { left: 0, top: 0, right: 460, bottom: 195 };
+        // Size the window to a fixed 460×280 client area, centered on screen.
+        let mut rc = Rect { left: 0, top: 0, right: 460, bottom: 280 };
         AdjustWindowRectEx(&mut rc, style, 0, 0);
         let (ww, wh) = (rc.right - rc.left, rc.bottom - rc.top);
         let (sx, sy) = ((GetSystemMetrics(0) - ww) / 2, (GetSystemMetrics(1) - wh) / 2);
 
         // Pass the initial slider values through lpParam; WM_CREATE reads and frees them.
-        let init = Box::into_raw(Box::new([warmth_k, bright_pct]));
+        let init = Box::into_raw(Box::new([warmth_k, bright_pct, cursor_pct]));
         let hwnd = CreateWindowExW(
             0, class.as_ptr(),
             wide("Cindershift Settings").as_ptr(),
@@ -193,7 +200,7 @@ pub fn open() {
             std::ptr::null_mut(), std::ptr::null_mut(), inst,
             init as *mut c_void,
         );
-        drop(Box::from_raw(init));
+        drop(Box::from_raw(init)); // WM_CREATE has already read this by now
 
         ShowWindow(hwnd, 1);
         UpdateWindow(hwnd);
@@ -219,9 +226,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
 
 unsafe fn on_create(hwnd: HWND, lp: LPARAM) -> LRESULT {
     let cs   = &*(lp as *const CreateStructW);
-    let init = &*(cs.lp_create_params as *const [i32; 2]);
+    let init = &*(cs.lp_create_params as *const [i32; 3]);
     let warmth_k   = init[0];
     let bright_pct = init[1];
+    let cursor_pct = init[2];
 
     let inst  = GetModuleHandleW(std::ptr::null());
     let font  = GetStockObject(DEFAULT_GUI_FONT);
@@ -286,12 +294,22 @@ unsafe fn on_create(hwnd: HWND, lp: LPARAM) -> LRESULT {
     SendMessageW(sb, TBM_SETLINESIZE, 0, 1);
     SendMessageW(sb, TBM_SETPAGESIZE, 0, 10);
 
+    // ── Cursor brightness ─────────────────────────────────────────────────────
+    lbl!("Cursor  (red mode)", 20, 183, 200, 20);
+    let vc = val!(ID_VC, 340, 183, 100, 20);
+    let sc = slider!(ID_SC, 20, 210, 420);
+    SendMessageW(sc, TBM_SETRANGE, 1,
+        CURSOR_MIN as LPARAM | ((CURSOR_MAX as LPARAM) << 16));
+    SendMessageW(sc, TBM_SETPOS, 1, cursor_pct as LPARAM);
+    SendMessageW(sc, TBM_SETLINESIZE, 0, 1);
+    SendMessageW(sc, TBM_SETPAGESIZE, 0, 10);
+
     // ── Buttons ───────────────────────────────────────────────────────────────
-    btn!(ID_SAVE,   "Save",   280, 160, 75);
-    btn!(ID_CANCEL, "Cancel", 363, 160, 77);
+    btn!(ID_SAVE,   "Save",   280, 245, 75);
+    btn!(ID_CANCEL, "Cancel", 363, 245, 77);
 
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(Box::new(State {
-        sw, sb, vw, vb,
+        sw, sb, sc, vw, vb, vc,
         restore: ScreenTarget {
             warmth_kelvin: warmth_k as f32,
             brightness: bright_pct as f32 / 100.0,
@@ -309,12 +327,14 @@ unsafe fn on_command(hwnd: HWND, id: usize) -> LRESULT {
     let state = &mut *ptr;
     match id {
         ID_SAVE => {
-            let warmth = SendMessageW(state.sw, TBM_GETPOS, 0, 0) as f32;
-            let bright = SendMessageW(state.sb, TBM_GETPOS, 0, 0) as f32 / 100.0;
+            let warmth  = SendMessageW(state.sw, TBM_GETPOS, 0, 0) as f32;
+            let bright  = SendMessageW(state.sb, TBM_GETPOS, 0, 0) as f32 / 100.0;
+            let cursor  = SendMessageW(state.sc, TBM_GETPOS, 0, 0) as f32 / 100.0;
             state.saved = true;
             let mut config = Config::load();
-            config.warmth     = Curve::new(vec![(0.0, warmth)]);
-            config.brightness = Curve::new(vec![(0.0, bright)]);
+            config.warmth        = Curve::new(vec![(0.0, warmth)]);
+            config.brightness    = Curve::new(vec![(0.0, bright)]);
+            config.cursor_level  = cursor;
             config.save();
             DestroyWindow(hwnd);
         }
@@ -345,9 +365,11 @@ unsafe fn apply_preview(hwnd: HWND) {
 
     let warmth = SendMessageW(state.sw, TBM_GETPOS, 0, 0) as i32;
     let bright = SendMessageW(state.sb, TBM_GETPOS, 0, 0) as i32;
+    let cursor = SendMessageW(state.sc, TBM_GETPOS, 0, 0) as i32;
 
     SetWindowTextW(state.vw, wide(&format!("{} K", warmth)).as_ptr());
     SetWindowTextW(state.vb, wide(&format!("{}%", bright)).as_ptr());
+    SetWindowTextW(state.vc, wide(&format!("{}%", cursor)).as_ptr());
 
     crate::display::preview(ScreenTarget {
         warmth_kelvin: warmth as f32,

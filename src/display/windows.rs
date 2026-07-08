@@ -200,6 +200,15 @@ impl Display for WindowsDisplay {
         };
         self.apply_effect(&effect);
     }
+
+    fn set_cursor_level(&mut self, level: f32) {
+        self.cursor_level = level.clamp(0.05, 1.0);
+        // If red mode is on right now, re-swap the cursor immediately so the
+        // new brightness shows without waiting for the next mode toggle.
+        if self.cursor_red {
+            self.follow_with_cursor(self.red_mode);
+        }
+    }
 }
 
 /// Apply a warmth and brightness target directly to all displays. Used by the

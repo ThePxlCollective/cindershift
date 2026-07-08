@@ -27,6 +27,8 @@ pub struct Config {
     pub warmth: Curve,
     /// Screen brightness from 0.0 (dimmest) to 1.0 (full) across the day.
     pub brightness: Curve,
+    /// How bright the red cursor is in red mode, from 0.0 to 1.0.
+    pub cursor_level: f32,
     /// Which key or mouse button triggers each action.
     pub bindings: Bindings,
 }
@@ -39,7 +41,12 @@ struct ConfigFile {
     warmth: Vec<[f32; 2]>,
     /// Brightness curve as `[[hour, value], ...]` where value is 0.0–1.0.
     brightness: Vec<[f32; 2]>,
+    /// Cursor brightness in red mode, 0.0–1.0. Absent in old files → default.
+    #[serde(default = "default_cursor_level")]
+    cursor_level: f32,
 }
+
+fn default_cursor_level() -> f32 { 0.7 }
 
 impl Config {
     /// Load from `%APPDATA%\Cindershift\config.toml`, falling back to defaults
@@ -59,6 +66,7 @@ impl Config {
             location: None,
             warmth: Curve::new(file.warmth.iter().map(|p| (p[0], p[1])).collect()),
             brightness: Curve::new(file.brightness.iter().map(|p| (p[0], p[1])).collect()),
+            cursor_level: file.cursor_level.clamp(0.05, 1.0),
             bindings: Bindings::default(),
         })
     }
@@ -71,6 +79,7 @@ impl Config {
         let file = ConfigFile {
             warmth: self.warmth.points().iter().map(|p| [p.hour, p.value]).collect(),
             brightness: self.brightness.points().iter().map(|p| [p.hour, p.value]).collect(),
+            cursor_level: self.cursor_level,
         };
         let text = match toml::to_string_pretty(&file) {
             Ok(t) => t,
@@ -105,6 +114,7 @@ impl Default for Config {
                 (20.0, 0.80), // evening, easing down
                 (22.0, 0.50), // night, low
             ]),
+            cursor_level: 0.7,
             bindings: Bindings::default(),
         }
     }
