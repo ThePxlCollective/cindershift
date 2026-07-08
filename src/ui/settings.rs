@@ -37,6 +37,8 @@ const WM_LBUTTONDOWN: u32 = 0x0201;
 const WM_LBUTTONUP:   u32 = 0x0202;
 const WM_NCLBUTTONDOWN: u32 = 0x00A1;
 const WM_KEYDOWN:     u32 = 0x0100;
+const WM_TIMER:       u32 = 0x0113;
+const SYNC_TIMER: usize = 1;   // polls the runtime so the card follows the hotkeys
 
 // Virtual-key codes used while capturing a binding.
 const VK_SHIFT: i32 = 0x10;
@@ -150,6 +152,8 @@ struct State {
     page: u8,               // PAGE_MAIN or PAGE_BINDINGS
     bindings: Bindings,     // working copy, saved as it changes
     capturing: Option<usize>, // index into Action::all() waiting for a key press
+    last_bright: i32,       // last brightness seen from the runtime (to spot hotkey changes)
+    last_warmth: i32,       // last warmth seen from the runtime
     f_title: Handle,
     f_label: Handle,
     f_value: Handle,
@@ -226,6 +230,8 @@ extern "system" {
     fn ShowWindow(hwnd: HWND, cmd: i32) -> BOOL;
     fn SetForegroundWindow(hwnd: HWND) -> BOOL;
     fn SetFocus(hwnd: HWND) -> HWND;
+    fn SetTimer(hwnd: HWND, id: usize, elapse: u32, cb: *const c_void) -> usize;
+    fn KillTimer(hwnd: HWND, id: usize) -> BOOL;
     fn DefWindowProcW(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT;
     fn GetMessageW(msg: *mut Msg, hwnd: HWND, min: u32, max: u32) -> BOOL;
     fn TranslateMessage(msg: *const Msg) -> BOOL;
@@ -364,6 +370,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         WM_MOUSEMOVE   => { on_mouse_move(hwnd, lp); 0 }
         WM_LBUTTONUP   => { on_lbutton_up(hwnd); 0 }
         WM_KEYDOWN     => { on_key_down(hwnd, wp as u32); 0 }
+        WM_TIMER       => { on_timer(hwnd); 0 }
         WM_CLOSE       => { DestroyWindow(hwnd); 0 }
         WM_DESTROY     => on_destroy(hwnd),
         _              => DefWindowProcW(hwnd, msg, wp, lp),
@@ -389,6 +396,8 @@ unsafe fn on_create(hwnd: HWND, lp: LPARAM) -> LRESULT {
         page: PAGE_MAIN,
         bindings: Config::load().bindings,
         capturing: None,
+        last_bright: crate::runtime::current_bright(),
+        last_warmth: crate::runtime::current_warmth(),
         f_title: mkfont(-22, 600),
         f_label: mkfont(-16, 500),
         f_value: mkfont(-16, 600),
@@ -401,11 +410,15 @@ unsafe fn on_create(hwnd: HWND, lp: LPARAM) -> LRESULT {
     });
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(state) as isize);
 
+    // Poll the runtime a few times a second so the card follows the hotkeys.
+    SetTimer(hwnd, SYNC_TIMER, 150, std::ptr::null());
+
     push_preview(hwnd);
     0
 }
 
 unsafe fn on_destroy(hwnd: HWND) -> LRESULT {
+    KillTimer(hwnd, SYNC_TIMER);
     let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut State;
     if !ptr.is_null() {
         let state = Box::from_raw(ptr);
@@ -607,6 +620,48 @@ fn save_bindings(state: &State) {
     let mut config = Config::load();
     config.bindings = state.bindings.clone();
     config.save();
+}
+
+/// Poll the runtime so the card follows changes made by the hotkeys: the active
+/// red-mode ring, and the warmth/brightness values. We only adopt a warmth or
+/// brightness change when the runtime's value actually moved (a hotkey), and never
+/// while the user is dragging a slider here, so a live drag is not fought.
+unsafe fn on_timer(hwnd: HWND) {
+    if !crate::runtime::runtime_running() {
+        return;
+    }
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut State;
+    if ptr.is_null() { return; }
+    let state = &mut *ptr;
+
+    let mut changed = false;
+
+    let mode = crate::runtime::current_red_mode();
+    if mode != state.active_mode {
+        state.active_mode = mode;
+        changed = true;
+    }
+
+    if state.drag == HIT_NONE {
+        let rb = crate::runtime::current_bright();
+        if rb != state.last_bright {
+            state.last_bright = rb;
+            state.bright = rb.clamp(BRIGHT_MIN, BRIGHT_MAX);
+            state.restore.brightness = rb as f32 / 100.0;
+            changed = true;
+        }
+        let rw = crate::runtime::current_warmth();
+        if rw != state.last_warmth {
+            state.last_warmth = rw;
+            state.warmth = rw.clamp(WARMTH_MIN, WARMTH_MAX);
+            state.restore.warmth_kelvin = rw as f32;
+            changed = true;
+        }
+    }
+
+    if changed {
+        repaint(hwnd);
+    }
 }
 
 unsafe fn on_mouse_move(hwnd: HWND, lp: LPARAM) {

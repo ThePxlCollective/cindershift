@@ -10,7 +10,10 @@
 //! fixed, sensible defaults.
 
 #[cfg(target_os = "windows")]
-pub use windows::{current_red_mode, request_rebind, request_red_mode, request_suspend_hotkeys, reset, run};
+pub use windows::{
+    current_bright, current_red_mode, current_warmth, request_rebind, request_red_mode,
+    request_suspend_hotkeys, reset, run, runtime_running,
+};
 
 #[cfg(not(target_os = "windows"))]
 pub fn run() {
@@ -30,6 +33,16 @@ pub fn request_red_mode(_index: usize) {}
 /// The running app's current red mode index, or 0 (off) when nothing is running.
 #[cfg(not(target_os = "windows"))]
 pub fn current_red_mode() -> usize { 0 }
+
+/// The running app's current screen brightness (percent) and warmth (Kelvin), and
+/// whether it is running at all. Used by the settings window to stay in sync with
+/// the hotkeys. All no-ops off Windows.
+#[cfg(not(target_os = "windows"))]
+pub fn current_bright() -> i32 { 0 }
+#[cfg(not(target_os = "windows"))]
+pub fn current_warmth() -> i32 { 0 }
+#[cfg(not(target_os = "windows"))]
+pub fn runtime_running() -> bool { false }
 
 /// Suspend the global hotkeys so the bindings panel can capture any combo. No-op
 /// off Windows or when nothing is running.
@@ -57,6 +70,10 @@ mod windows {
     // same process) can post it a mode change and read back what is on right now.
     static RUNTIME_TID: AtomicU32 = AtomicU32::new(0);
     static CURRENT_MODE: AtomicU32 = AtomicU32::new(0);
+    // The screen's current brightness (percent) and warmth (Kelvin), published so
+    // the settings window can follow along when the hotkeys change them.
+    static CURRENT_BRIGHT: AtomicU32 = AtomicU32::new(0);
+    static CURRENT_WARMTH: AtomicU32 = AtomicU32::new(0);
 
     // Private messages the settings window posts to the run loop. WM_APP is the
     // base for app-defined messages. SET_MODE carries a RedMode index in WPARAM;
@@ -95,6 +112,22 @@ mod windows {
     /// The red mode index the running app currently has on, or 0 (off).
     pub fn current_red_mode() -> usize {
         CURRENT_MODE.load(Ordering::SeqCst) as usize
+    }
+
+    /// The screen's current brightness as a percent (0–100).
+    pub fn current_bright() -> i32 {
+        CURRENT_BRIGHT.load(Ordering::SeqCst) as i32
+    }
+
+    /// The screen's current warmth in Kelvin.
+    pub fn current_warmth() -> i32 {
+        CURRENT_WARMTH.load(Ordering::SeqCst) as i32
+    }
+
+    /// Whether the background app is running (so the settings window knows whether
+    /// its published values are meaningful).
+    pub fn runtime_running() -> bool {
+        RUNTIME_TID.load(Ordering::SeqCst) != 0
     }
 
     // Quit is a fixed built-in hotkey (Ctrl+Alt+Q), not rebindable, so there is
@@ -276,6 +309,9 @@ mod windows {
         target.warmth_kelvin = (target.warmth_kelvin + warm_trim).clamp(WARM_MIN, WARM_MAX);
         target.brightness = (target.brightness + bright_trim).clamp(0.0, 1.0);
         display.apply(target);
+        // Publish the applied values for the settings window to follow.
+        CURRENT_BRIGHT.store((target.brightness * 100.0).round() as u32, Ordering::SeqCst);
+        CURRENT_WARMTH.store(target.warmth_kelvin as u32, Ordering::SeqCst);
     }
 
     /// Carry out a bound action. Red mode cycles; the brightness and warmth actions
