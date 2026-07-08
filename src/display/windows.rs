@@ -24,7 +24,7 @@ const DEFAULT_RED_LEVEL: f32 = 0.2;
 /// How bright the red cursor is, from 0.0 to 1.0. Kept apart from the screen's
 /// red level and set higher, so the pointer stays visible against the background.
 /// A slider will move this.
-const DEFAULT_CURSOR_LEVEL: f32 = 0.8;
+const DEFAULT_CURSOR_LEVEL: f32 = 0.7;
 
 /// A gamma ramp holds 256 levels for each of the red, green, and blue channels,
 /// laid out one channel after another.
@@ -55,22 +55,29 @@ extern "system" {
 
 #[link(name = "user32")]
 extern "system" {
-    fn GetDC(window: Handle) -> Handle;
-    fn ReleaseDC(window: Handle, context: Handle) -> i32;
+    fn EnumDisplayDevicesW(device: *const u16, index: u32, info: *mut DisplayDevice, flags: u32) -> i32;
 }
 
 #[link(name = "gdi32")]
 extern "system" {
-    fn GetDeviceGammaRamp(context: Handle, ramp: *mut u16) -> i32;
+    fn CreateDCW(driver: *const u16, device: *const u16, port: *const u16, mode: *const c_void) -> Handle;
+    fn DeleteDC(context: Handle) -> i32;
     fn SetDeviceGammaRamp(context: Handle, ramp: *const u16) -> i32;
 }
 
+/// Matches the Windows DISPLAY_DEVICEW struct. Field order and sizes must stay
+/// exact. We only read the device name and its state flags.
+#[repr(C)]
+struct DisplayDevice {
+    cb: u32,
+    device_name: [u16; 32],
+    device_string: [u16; 128],
+    state_flags: u32,
+    device_id: [u16; 128],
+    device_key: [u16; 128],
+}
+
 pub struct WindowsDisplay {
-    /// Device context for the whole screen, used for the gamma ramp.
-    screen: Handle,
-    /// The gamma ramp exactly as it was before Cindershift touched it, so we can
-    /// always put the screen back the way we found it.
-    original_gamma: [u16; RAMP],
     /// The loaded Magnification library, or null if it could not be loaded.
     library: Handle,
     /// The one Magnification call we make often, kept ready once looked up.
@@ -92,14 +99,10 @@ pub struct WindowsDisplay {
 
 impl WindowsDisplay {
     pub fn new() -> Self {
-        // SAFETY: take a device context for the whole screen and record its
-        // current gamma ramp so it can be restored, then load Magnification for
-        // the red modes. Every pointer is checked before it is used.
+        // SAFETY: load Magnification for the red modes and look up its calls,
+        // checking every pointer before use. The gamma ramp for warmth is opened
+        // per display each time it is set, so there is nothing to hold here.
         unsafe {
-            let screen = GetDC(std::ptr::null_mut());
-            let mut original_gamma = [0u16; RAMP];
-            GetDeviceGammaRamp(screen, original_gamma.as_mut_ptr());
-
             let library = LoadLibraryW(wide("Magnification.dll").as_ptr());
             let (set_effect, uninitialize, ready) = if library.is_null() {
                 (None, None, false)
@@ -112,8 +115,6 @@ impl WindowsDisplay {
             };
 
             WindowsDisplay {
-                screen,
-                original_gamma,
                 library,
                 set_effect,
                 uninitialize,
@@ -153,11 +154,6 @@ impl WindowsDisplay {
         }
     }
 
-    /// Push a gamma ramp to the screen.
-    fn set_gamma(&self, ramp: &[u16; RAMP]) {
-        // SAFETY: the ramp is exactly the size Windows expects.
-        unsafe { SetDeviceGammaRamp(self.screen, ramp.as_ptr()) };
-    }
 }
 
 impl Display for WindowsDisplay {
@@ -172,7 +168,7 @@ impl Display for WindowsDisplay {
             ramp[256 + level] = scale(base, green * brightness);
             ramp[512 + level] = scale(base, blue * brightness);
         }
-        self.set_gamma(&ramp);
+        apply_ramp_to_all(&ramp);
     }
 
     fn set_red_mode(&mut self, mode: RedMode) {
@@ -213,11 +209,8 @@ impl Drop for WindowsDisplay {
                 unsafe { stop() };
             }
         }
-        // SAFETY: restore the original gamma ramp and release the screen context.
-        unsafe {
-            SetDeviceGammaRamp(self.screen, self.original_gamma.as_ptr());
-            ReleaseDC(std::ptr::null_mut(), self.screen);
-        }
+        // Put the gamma back to a plain, neutral ramp on every display.
+        apply_ramp_to_all(&identity_ramp());
         if !self.library.is_null() {
             // SAFETY: releasing the library we loaded in `new`.
             unsafe { FreeLibrary(self.library) };
@@ -229,6 +222,53 @@ impl Drop for WindowsDisplay {
 /// the top of the 16 bit range.
 fn scale(base: f32, factor: f32) -> u16 {
     (base * factor).clamp(0.0, 65535.0) as u16
+}
+
+/// Set a gamma ramp on every display attached to the desktop. Doing each display
+/// on its own is what makes this work across more than one monitor, and across
+/// more than one graphics card, where a single screen wide call would miss some.
+fn apply_ramp_to_all(ramp: &[u16; RAMP]) {
+    const ATTACHED_TO_DESKTOP: u32 = 0x0000_0001;
+    let display = wide("DISPLAY");
+    // SAFETY: walk the display devices, and for each attached one open a context
+    // by name, set the ramp, and release it. Every handle is checked.
+    unsafe {
+        let mut index = 0;
+        loop {
+            let mut device: DisplayDevice = mem::zeroed();
+            device.cb = mem::size_of::<DisplayDevice>() as u32;
+            if EnumDisplayDevicesW(std::ptr::null(), index, &mut device, 0) == 0 {
+                break;
+            }
+            index += 1;
+            if device.state_flags & ATTACHED_TO_DESKTOP == 0 {
+                continue;
+            }
+            let context = CreateDCW(
+                display.as_ptr(),
+                device.device_name.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+            );
+            if !context.is_null() {
+                SetDeviceGammaRamp(context, ramp.as_ptr());
+                DeleteDC(context);
+            }
+        }
+    }
+}
+
+/// A plain, neutral gamma ramp: every channel rises in a straight line, which is
+/// the screen's normal, untouched state.
+fn identity_ramp() -> [u16; RAMP] {
+    let mut ramp = [0u16; RAMP];
+    for level in 0..256 {
+        let value = (level * 257) as u16;
+        ramp[level] = value;
+        ramp[256 + level] = value;
+        ramp[512 + level] = value;
+    }
+    ramp
 }
 
 /// Approximate the red, green, and blue weights of a color temperature in Kelvin,

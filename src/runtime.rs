@@ -38,16 +38,16 @@ mod windows {
     const ID_DIMMER: i32 = 3;
     const ID_QUIT: i32 = 4;
 
-    // Modifier and key codes from the Windows headers. Page Up and Page Down are
-    // used for brightness on purpose: the arrow keys with Ctrl and Alt already
-    // rotate the screen on many graphics drivers.
+    // Modifier and key codes from the Windows headers. Ctrl and Alt with the
+    // arrow keys can rotate the screen on some Intel drivers; if that ever gets in
+    // the way, the fix is to turn off the driver's own rotation hotkeys.
     const MOD_ALT: u32 = 0x0001;
     const MOD_CONTROL: u32 = 0x0002;
     const MOD_NO_REPEAT: u32 = 0x4000;
     const VK_R: u32 = 0x52;
     const VK_Q: u32 = 0x51;
-    const VK_PAGE_UP: u32 = 0x21;
-    const VK_PAGE_DOWN: u32 = 0x22;
+    const VK_UP: u32 = 0x26;
+    const VK_DOWN: u32 = 0x28;
     const WM_HOTKEY: u32 = 0x0312;
     const WM_TIMER: u32 = 0x0113;
 
@@ -113,8 +113,8 @@ mod windows {
         let all_registered = unsafe {
             let mut ok = true;
             ok &= RegisterHotKey(std::ptr::null_mut(), ID_TOGGLE, combo, VK_R) != 0;
-            ok &= RegisterHotKey(std::ptr::null_mut(), ID_BRIGHTER, combo, VK_PAGE_UP) != 0;
-            ok &= RegisterHotKey(std::ptr::null_mut(), ID_DIMMER, combo, VK_PAGE_DOWN) != 0;
+            ok &= RegisterHotKey(std::ptr::null_mut(), ID_BRIGHTER, combo, VK_UP) != 0;
+            ok &= RegisterHotKey(std::ptr::null_mut(), ID_DIMMER, combo, VK_DOWN) != 0;
             ok &= RegisterHotKey(std::ptr::null_mut(), ID_QUIT, combo, VK_Q) != 0;
             ok
         };
@@ -126,8 +126,8 @@ mod windows {
 
         println!("Cindershift is running. Warmth and brightness follow the time of day.");
         println!("  Ctrl+Alt+R          cycle red mode (off, readable red, pure red)");
-        println!("  Ctrl+Alt+PageUp     less dim");
-        println!("  Ctrl+Alt+PageDown   more dim");
+        println!("  Ctrl+Alt+Up         less dim");
+        println!("  Ctrl+Alt+Down       more dim");
         println!("  Ctrl+Alt+Q          quit and restore");
         if !all_registered {
             println!("Note: one or more hotkeys were already in use by another app.");
