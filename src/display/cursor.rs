@@ -228,13 +228,19 @@ unsafe fn red_copy(system_id: u16, brightness: f32, tint_g: f32, tint_b: f32) ->
     // `brightness` scales how bright the light parts are allowed to go.
     for i in 0..count {
         let pixel = *canvas_pixels.add(i);
-        if pixel & 0x00FF_FFFF == SENTINEL {
-            *canvas_pixels.add(i) = 0x0000_0000;
-            continue;
-        }
         let r = ((pixel >> 16) & 0xFF) as f32;
         let g = ((pixel >> 8) & 0xFF) as f32;
         let b = (pixel & 0xFF) as f32;
+        // The magenta sentinel and its anti-aliased fringe are the see-through
+        // part. Fringe pixels are a blend of cursor and magenta, so they read
+        // magenta-dominant: red and blue both well above green. Dropping them
+        // (not just the exact sentinel) keeps the cursor from gaining a fat opaque
+        // halo of half-transparent edge pixels, which is what made the black
+        // border look too thick.
+        if b - g > 40.0 && r - g > 40.0 {
+            *canvas_pixels.add(i) = 0x0000_0000;
+            continue;
+        }
         // How light this part of the cursor is, from 0 (the dark outline) up to 1
         // (the bright body), scaled by the cursor's own brightness setting.
         let strength = ((0.299 * r + 0.587 * g + 0.114 * b) / 255.0 * brightness).clamp(0.0, 1.0);

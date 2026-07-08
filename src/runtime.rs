@@ -130,7 +130,7 @@ mod windows {
         let timer = unsafe { SetTimer(std::ptr::null_mut(), 0, CYCLE_MS, std::ptr::null()) };
 
         println!("Cindershift is running. Warmth and brightness follow the time of day.");
-        println!("  Ctrl+Alt+R          cycle red mode (off, readable red, pure red)");
+        println!("  Ctrl+Alt+R          cycle red mode (off, readable red, pure red, amber)");
         println!("  Ctrl+Alt+Up         less dim");
         println!("  Ctrl+Alt+Down       more dim");
         println!("  Ctrl+Alt+Q          quit and restore");

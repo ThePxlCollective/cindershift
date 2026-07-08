@@ -16,16 +16,21 @@ pub enum RedMode {
     /// Green and blue are dropped entirely. The simplest and most solid version,
     /// though content that was pure blue or green will go dark.
     Pure,
+    /// Like Monochrome, but the fold lands on a warm amber rather than a hard
+    /// saturated red. The gentlest, easiest-on-the-eyes option, and the closest
+    /// to a warm candle glow while keeping everything readable.
+    Amber,
 }
 
 impl RedMode {
-    /// The order the toggle hotkey walks through: off, then the truest mode, then
-    /// the simple one, then back to off.
+    /// The order the toggle hotkey walks through: off, then the truest red, then
+    /// the simple one, then the warm amber, then back to off.
     pub fn next(self) -> RedMode {
         match self {
             RedMode::Off => RedMode::Monochrome,
             RedMode::Monochrome => RedMode::Pure,
-            RedMode::Pure => RedMode::Off,
+            RedMode::Pure => RedMode::Amber,
+            RedMode::Amber => RedMode::Off,
         }
     }
 }

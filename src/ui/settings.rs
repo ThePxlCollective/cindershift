@@ -41,27 +41,37 @@ const WS_SYSMENU:    u32 = 0x00080000;
 const WS_CHILD:      u32 = 0x40000000;
 const WS_VISIBLE:    u32 = 0x10000000;
 const WS_TABSTOP:    u32 = 0x00010000;
+const WS_GROUP:      u32 = 0x00020000;
 const SS_RIGHT:      u32 = 0x00000002;
 const TBS_AUTOTICKS: u32 = 0x00000001;
+const BS_AUTORADIOBUTTON: u32 = 0x00000009;
+
+// Button check messages/state, for the mode radio buttons.
+const BM_GETCHECK: u32 = 0x00F0;
+const BM_SETCHECK: u32 = 0x00F1;
+const BST_CHECKED: usize = 1;
 
 const GWLP_USERDATA: i32 = -21;
 const DEFAULT_GUI_FONT: i32 = 17;
 const ICC_BAR_CLASSES:  u32 = 0x00000004;
 
 // Control IDs
-const ID_SAVE:   usize = 101;
-const ID_CANCEL: usize = 102;
-const ID_SW:     usize = 103; // slider warmth
-const ID_SB:     usize = 104; // slider brightness
-const ID_SC:     usize = 107; // slider cursor
-const ID_VW:     usize = 105; // value label warmth
-const ID_VB:     usize = 106; // value label brightness
-const ID_VC:     usize = 108; // value label cursor
+const ID_SAVE:      usize = 101;
+const ID_CANCEL:    usize = 102;
+const ID_SW:        usize = 103; // slider warmth
+const ID_SB:        usize = 104; // slider brightness
+const ID_SC:        usize = 107; // slider cursor
+const ID_VW:        usize = 105; // value label warmth
+const ID_VB:        usize = 106; // value label brightness
+const ID_VC:        usize = 108; // value label cursor
+const ID_RB_FOLLOW: usize = 109; // radio: follow the day cycle
+const ID_RB_HOLD:   usize = 110; // radio: hold steady
 
-// Slider ranges
-const WARMTH_MIN:  i32 = 1800;
-const WARMTH_MAX:  i32 = 6500;
-const BRIGHT_MIN:  i32 = 5;
+// Slider ranges. Warmth spans from a deep candle amber up past neutral to a cool
+// cast; the color math backing it is valid well beyond this either way.
+const WARMTH_MIN:  i32 = 1000;
+const WARMTH_MAX:  i32 = 10000;
+const BRIGHT_MIN:  i32 = 1;
 const BRIGHT_MAX:  i32 = 100;
 const CURSOR_MIN:  i32 = 5;
 const CURSOR_MAX:  i32 = 100;
@@ -73,8 +83,11 @@ struct State {
     vw: HWND,              // warmth value label
     vb: HWND,              // brightness value label
     vc: HWND,              // cursor value label
+    rb_follow: HWND,       // radio: follow the day cycle
+    rb_hold: HWND,         // radio: hold steady
     restore: ScreenTarget, // screen values at open time, put back on cancel
     saved: bool,
+    cursor_touched: bool,  // whether the cursor slider was dragged (so we restore it)
 }
 
 #[repr(C)]
@@ -130,6 +143,7 @@ extern "system" {
         parent: HWND, menu: HMENU, inst: HINS, param: *mut c_void,
     ) -> HWND;
     fn ShowWindow(hwnd: HWND, cmd: i32) -> BOOL;
+    fn EnableWindow(hwnd: HWND, enable: BOOL) -> BOOL;
     fn UpdateWindow(hwnd: HWND) -> BOOL;
     fn DefWindowProcW(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT;
     fn GetMessageW(msg: *mut Msg, hwnd: HWND, min: u32, max: u32) -> BOOL;
@@ -170,6 +184,9 @@ pub fn open() {
     let warmth_k    = target.warmth_kelvin.clamp(WARMTH_MIN as f32, WARMTH_MAX as f32) as i32;
     let bright_pct  = (target.brightness * 100.0).clamp(BRIGHT_MIN as f32, BRIGHT_MAX as f32) as i32;
     let cursor_pct  = (config.cursor_level * 100.0).clamp(CURSOR_MIN as f32, CURSOR_MAX as f32) as i32;
+    // A curve with more than one point is a real day cycle; a single point is a
+    // held-steady setting. That is how we know which mode to open in.
+    let following   = (config.warmth.points().len() > 1) as i32;
 
     unsafe {
         InitCommonControlsEx(&InitCCEx {
@@ -195,13 +212,13 @@ pub fn open() {
             h_icon_sm: std::ptr::null_mut(),
         });
 
-        // Size the window to a fixed 460×280 client area.
-        let mut rc = Rect { left: 0, top: 0, right: 460, bottom: 280 };
+        // Size the window to a fixed 460×320 client area (extra room for the mode row).
+        let mut rc = Rect { left: 0, top: 0, right: 460, bottom: 320 };
         AdjustWindowRectEx(&mut rc, style, 0, 0);
         let (ww, wh) = (rc.right - rc.left, rc.bottom - rc.top);
 
         // Pass the initial slider values through lpParam; WM_CREATE reads and frees them.
-        let init = Box::into_raw(Box::new([warmth_k, bright_pct, cursor_pct]));
+        let init = Box::into_raw(Box::new([warmth_k, bright_pct, cursor_pct, following]));
         // Create at the default position; we will center it on the right monitor right after.
         let hwnd = CreateWindowExW(
             0, class.as_ptr(),
@@ -235,7 +252,7 @@ pub fn open() {
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_CREATE  => on_create(hwnd, lp),
-        WM_HSCROLL => { apply_preview(hwnd); 0 }
+        WM_HSCROLL => { apply_preview(hwnd, lp as HWND); 0 }
         WM_COMMAND => on_command(hwnd, wp & 0xFFFF),
         WM_CLOSE   => { DestroyWindow(hwnd); 0 }
         WM_DESTROY => on_destroy(hwnd),
@@ -245,10 +262,11 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
 
 unsafe fn on_create(hwnd: HWND, lp: LPARAM) -> LRESULT {
     let cs   = &*(lp as *const CreateStructW);
-    let init = &*(cs.lp_create_params as *const [i32; 3]);
+    let init = &*(cs.lp_create_params as *const [i32; 4]);
     let warmth_k   = init[0];
     let bright_pct = init[1];
     let cursor_pct = init[2];
+    let following  = init[3] != 0;
 
     let inst  = GetModuleHandleW(std::ptr::null());
     let font  = GetStockObject(DEFAULT_GUI_FONT);
@@ -293,10 +311,24 @@ unsafe fn on_create(hwnd: HWND, lp: LPARAM) -> LRESULT {
         }};
     }
 
+    // ── Mode: follow the day cycle, or hold steady ──────────────────────────────
+    // Two radios. "Follow" leaves the day curve in charge and greys the warmth and
+    // brightness sliders; "Hold steady" flattens the day to whatever the sliders
+    // say. WS_GROUP on the first one makes them an auto-managed radio pair.
+    let rb_follow = CreateWindowExW(0, btc.as_ptr(), wide("Follow the day cycle").as_ptr(),
+        child | WS_TABSTOP | WS_GROUP | BS_AUTORADIOBUTTON,
+        20, 18, 200, 22, hwnd, mk(ID_RB_FOLLOW), inst, std::ptr::null_mut());
+    SendMessageW(rb_follow, WM_SETFONT, font as usize, 1);
+    let rb_hold = CreateWindowExW(0, btc.as_ptr(), wide("Hold steady").as_ptr(),
+        child | WS_TABSTOP | BS_AUTORADIOBUTTON,
+        240, 18, 180, 22, hwnd, mk(ID_RB_HOLD), inst, std::ptr::null_mut());
+    SendMessageW(rb_hold, WM_SETFONT, font as usize, 1);
+    SendMessageW(if following { rb_follow } else { rb_hold }, BM_SETCHECK, BST_CHECKED, 0);
+
     // ── Warmth ────────────────────────────────────────────────────────────────
-    lbl!("Warmth", 20, 20, 200, 20);
-    let vw = val!(ID_VW, 340, 20, 100, 20);
-    let sw = slider!(ID_SW, 20, 47, 420);
+    lbl!("Warmth", 20, 60, 200, 20);
+    let vw = val!(ID_VW, 340, 60, 100, 20);
+    let sw = slider!(ID_SW, 20, 87, 420);
     SendMessageW(sw, TBM_SETRANGE, 1,
         WARMTH_MIN as LPARAM | ((WARMTH_MAX as LPARAM) << 16));
     SendMessageW(sw, TBM_SETPOS, 1, warmth_k as LPARAM);
@@ -304,19 +336,26 @@ unsafe fn on_create(hwnd: HWND, lp: LPARAM) -> LRESULT {
     SendMessageW(sw, TBM_SETPAGESIZE, 0, 500);
 
     // ── Brightness ────────────────────────────────────────────────────────────
-    lbl!("Brightness", 20, 100, 200, 20);
-    let vb = val!(ID_VB, 340, 100, 100, 20);
-    let sb = slider!(ID_SB, 20, 127, 420);
+    lbl!("Brightness", 20, 140, 200, 20);
+    let vb = val!(ID_VB, 340, 140, 100, 20);
+    let sb = slider!(ID_SB, 20, 167, 420);
     SendMessageW(sb, TBM_SETRANGE, 1,
         BRIGHT_MIN as LPARAM | ((BRIGHT_MAX as LPARAM) << 16));
     SendMessageW(sb, TBM_SETPOS, 1, bright_pct as LPARAM);
     SendMessageW(sb, TBM_SETLINESIZE, 0, 1);
     SendMessageW(sb, TBM_SETPAGESIZE, 0, 10);
 
+    // Warmth and brightness are the day curve's job when following it, so grey
+    // them out; the cursor slider stays live because the cursor is independent.
+    if following {
+        EnableWindow(sw, 0);
+        EnableWindow(sb, 0);
+    }
+
     // ── Cursor brightness ─────────────────────────────────────────────────────
-    lbl!("Cursor  (red mode)", 20, 183, 200, 20);
-    let vc = val!(ID_VC, 340, 183, 100, 20);
-    let sc = slider!(ID_SC, 20, 210, 420);
+    lbl!("Cursor  (red mode)", 20, 223, 200, 20);
+    let vc = val!(ID_VC, 340, 223, 100, 20);
+    let sc = slider!(ID_SC, 20, 250, 420);
     SendMessageW(sc, TBM_SETRANGE, 1,
         CURSOR_MIN as LPARAM | ((CURSOR_MAX as LPARAM) << 16));
     SendMessageW(sc, TBM_SETPOS, 1, cursor_pct as LPARAM);
@@ -324,19 +363,20 @@ unsafe fn on_create(hwnd: HWND, lp: LPARAM) -> LRESULT {
     SendMessageW(sc, TBM_SETPAGESIZE, 0, 10);
 
     // ── Buttons ───────────────────────────────────────────────────────────────
-    btn!(ID_SAVE,   "Save",   280, 245, 75);
-    btn!(ID_CANCEL, "Cancel", 363, 245, 77);
+    btn!(ID_SAVE,   "Save",   280, 285, 75);
+    btn!(ID_CANCEL, "Cancel", 363, 285, 77);
 
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(Box::new(State {
-        sw, sb, sc, vw, vb, vc,
+        sw, sb, sc, vw, vb, vc, rb_follow, rb_hold,
         restore: ScreenTarget {
             warmth_kelvin: warmth_k as f32,
             brightness: bright_pct as f32 / 100.0,
         },
         saved: false,
+        cursor_touched: false,
     })) as isize);
 
-    apply_preview(hwnd);
+    apply_preview(hwnd, std::ptr::null_mut());
     0
 }
 
@@ -345,15 +385,43 @@ unsafe fn on_command(hwnd: HWND, id: usize) -> LRESULT {
     if ptr.is_null() { return 0; }
     let state = &mut *ptr;
     match id {
+        // Switching modes greys or wakes the warmth/brightness sliders. When
+        // following, snap them to the day curve's value for the current time so
+        // the preview and labels match what the running app will actually show.
+        ID_RB_FOLLOW => {
+            EnableWindow(state.sw, 0);
+            EnableWindow(state.sb, 0);
+            let defaults = Config::default();
+            let t = target_at(&defaults.warmth, &defaults.brightness, local_hour());
+            let warmth_k = t.warmth_kelvin.clamp(WARMTH_MIN as f32, WARMTH_MAX as f32) as i32;
+            let bright_pct = (t.brightness * 100.0).clamp(BRIGHT_MIN as f32, BRIGHT_MAX as f32) as i32;
+            SendMessageW(state.sw, TBM_SETPOS, 1, warmth_k as LPARAM);
+            SendMessageW(state.sb, TBM_SETPOS, 1, bright_pct as LPARAM);
+            apply_preview(hwnd, std::ptr::null_mut());
+        }
+        ID_RB_HOLD => {
+            EnableWindow(state.sw, 1);
+            EnableWindow(state.sb, 1);
+            apply_preview(hwnd, std::ptr::null_mut());
+        }
         ID_SAVE => {
-            let warmth  = SendMessageW(state.sw, TBM_GETPOS, 0, 0) as f32;
-            let bright  = SendMessageW(state.sb, TBM_GETPOS, 0, 0) as f32 / 100.0;
-            let cursor  = SendMessageW(state.sc, TBM_GETPOS, 0, 0) as f32 / 100.0;
+            let following = SendMessageW(state.rb_follow, BM_GETCHECK, 0, 0) as usize == BST_CHECKED;
+            let cursor    = SendMessageW(state.sc, TBM_GETPOS, 0, 0) as f32 / 100.0;
             state.saved = true;
             let mut config = Config::load();
-            config.warmth        = Curve::new(vec![(0.0, warmth)]);
-            config.brightness    = Curve::new(vec![(0.0, bright)]);
-            config.cursor_level  = cursor;
+            if following {
+                // Follow the day: restore the built-in multi-point day curve so the
+                // cycle runs, rather than flattening it to a single held value.
+                let defaults = Config::default();
+                config.warmth     = defaults.warmth;
+                config.brightness = defaults.brightness;
+            } else {
+                let warmth = SendMessageW(state.sw, TBM_GETPOS, 0, 0) as f32;
+                let bright = SendMessageW(state.sb, TBM_GETPOS, 0, 0) as f32 / 100.0;
+                config.warmth     = Curve::new(vec![(0.0, warmth)]);
+                config.brightness = Curve::new(vec![(0.0, bright)]);
+            }
+            config.cursor_level = cursor;
             config.save();
             DestroyWindow(hwnd);
         }
@@ -370,17 +438,24 @@ unsafe fn on_destroy(hwnd: HWND) -> LRESULT {
         if !state.saved {
             crate::display::preview(state.restore);
         }
+        // If we previewed the cursor, put the normal one back. The running app
+        // re-applies the saved cursor brightness on its next tick if red mode is on.
+        if state.cursor_touched {
+            crate::display::restore_cursor();
+        }
     }
     PostQuitMessage(0);
     0
 }
 
-/// Read both sliders, update the value labels next to them, and push the
-/// current warmth + brightness to the screen so the preview is always live.
-unsafe fn apply_preview(hwnd: HWND) {
-    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const State;
+/// Read the sliders, update the value labels next to them, and push the current
+/// warmth + brightness to the screen so the preview is always live. `scrolled` is
+/// the control the user just dragged (or null for a programmatic refresh); when it
+/// is the cursor slider we also swap the live cursor so its brightness is visible.
+unsafe fn apply_preview(hwnd: HWND, scrolled: HWND) {
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut State;
     if ptr.is_null() { return; }
-    let state = &*ptr;
+    let state = &mut *ptr;
 
     let warmth = SendMessageW(state.sw, TBM_GETPOS, 0, 0) as i32;
     let bright = SendMessageW(state.sb, TBM_GETPOS, 0, 0) as i32;
@@ -394,6 +469,14 @@ unsafe fn apply_preview(hwnd: HWND) {
         warmth_kelvin: warmth as f32,
         brightness: bright as f32 / 100.0,
     });
+
+    // Only touch the cursor when its own slider moved, so the pointer does not
+    // flicker while dragging warmth or brightness. Once touched, we remember to
+    // put the normal cursor back when the window closes.
+    if !scrolled.is_null() && scrolled == state.sc {
+        state.cursor_touched = true;
+        crate::display::preview_cursor(cursor as f32 / 100.0);
+    }
 }
 
 fn local_hour() -> f32 {

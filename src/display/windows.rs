@@ -148,6 +148,11 @@ impl WindowsDisplay {
                 super::cursor::swap_red(self.cursor_level, 20.0, 20.0);
                 self.cursor_red = true;
             }
+            RedMode::Amber => {
+                // A warm amber cursor to sit against the warm amber screen.
+                super::cursor::swap_red(self.cursor_level, 120.0, 30.0);
+                self.cursor_red = true;
+            }
         }
     }
 
@@ -184,6 +189,7 @@ impl Display for WindowsDisplay {
             RedMode::Off => identity(),
             RedMode::Pure => pure_red(self.red_level),
             RedMode::Monochrome => monochrome_red(self.red_level),
+            RedMode::Amber => amber_red(self.red_level),
         };
         self.apply_effect(&effect);
         self.follow_with_cursor(mode);
@@ -197,6 +203,7 @@ impl Display for WindowsDisplay {
             RedMode::Off => identity(),
             RedMode::Pure => pure_red(self.red_level),
             RedMode::Monochrome => monochrome_red(self.red_level),
+            RedMode::Amber => amber_red(self.red_level),
         };
         self.apply_effect(&effect);
     }
@@ -366,6 +373,29 @@ fn monochrome_red(level: f32) -> ColorEffect {
             blue,  0.0, 0.0, 0.0, 0.0, // blue  feeds red out
             0.0,   0.0, 0.0, 1.0, 0.0, // alpha kept
             0.0,   0.0, 0.0, 0.0, 1.0,
+        ],
+    }
+}
+
+/// Like `monochrome_red`, but the monochrome fold lands on a warm amber instead
+/// of a hard red: the red output is kept full while a little green and a touch of
+/// blue ride along, so the screen glows amber and stays readable. The amber tint
+/// (green 0.25, blue 0.06 of red) matches the warm amber the old tool used.
+fn amber_red(level: f32) -> ColorEffect {
+    const AMBER_G: f32 = 0.25;
+    const AMBER_B: f32 = 0.06;
+    // Each input channel's contribution to overall brightness, scaled by level.
+    let lr = 0.299 * level;
+    let lg = 0.587 * level;
+    let lb = 0.114 * level;
+    ColorEffect {
+        #[rustfmt::skip]
+        matrix: [
+            lr, lr * AMBER_G, lr * AMBER_B, 0.0, 0.0, // red   feeds amber out
+            lg, lg * AMBER_G, lg * AMBER_B, 0.0, 0.0, // green feeds amber out
+            lb, lb * AMBER_G, lb * AMBER_B, 0.0, 0.0, // blue  feeds amber out
+            0.0, 0.0, 0.0, 1.0, 0.0,                  // alpha kept
+            0.0, 0.0, 0.0, 0.0, 1.0,
         ],
     }
 }
