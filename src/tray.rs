@@ -7,7 +7,7 @@
 use crate::ui;
 use std::ffi::c_void;
 use std::mem;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering};
 
 type Handle = *mut c_void;
 type HWND = Handle;
@@ -30,6 +30,11 @@ const NIF_TIP: u32 = 0x00000004;
 const NIM_ADD: u32 = 0x00000000;
 const NIM_DELETE: u32 = 0x00000002;
 
+// Keeps the hidden host window off the taskbar and out of Alt+Tab. Unlike a
+// message-only window it is still a real top-level window, so it receives the
+// TaskbarCreated broadcast that lets us re-add the icon after Explorer starts.
+const WS_EX_TOOLWINDOW: u32 = 0x00000080;
+
 const MF_STRING: u32 = 0x00000000;
 const MF_SEPARATOR: u32 = 0x00000800;
 const TPM_BOTTOMALIGN: u32 = 0x0020;
@@ -40,6 +45,13 @@ const ID_QUIT: usize = 1002;
 const TRAY_UID: u32 = 1;
 
 static SETTINGS_OPEN: AtomicBool = AtomicBool::new(false);
+
+// The icon handle and host window are stashed so the WndProc can re-add the
+// notification-area icon when Explorer broadcasts TaskbarCreated (at login the
+// taskbar often isn't ready when we first try, and on an Explorer restart the
+// icon is dropped). TASKBAR_CREATED holds the dynamically registered message id.
+static ICON: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 
 #[repr(C)]
 struct NotifyIconData {
@@ -77,6 +89,7 @@ struct Pos {
 #[link(name = "user32")]
 extern "system" {
     fn RegisterClassExW(cls: *const WndClassExW) -> u16;
+    fn RegisterWindowMessageW(name: *const u16) -> u32;
     fn CreateWindowExW(
         ex_style: u32,
         class: *const u16,
@@ -160,10 +173,12 @@ impl Tray {
             };
             RegisterClassExW(&cls);
 
-            // HWND_MESSAGE (-3) makes an invisible message-only window: no taskbar
-            // button, no desktop presence, just a destination for our messages.
+            // A hidden, tool-window top-level window (never shown, so no taskbar
+            // button). It must be a real top-level window rather than a message-only
+            // one so it receives the TaskbarCreated broadcast used to recover the
+            // icon when Explorer starts late at login or restarts.
             let hwnd = CreateWindowExW(
-                0,
+                WS_EX_TOOLWINDOW,
                 class_name.as_ptr(),
                 std::ptr::null(),
                 0,
@@ -171,32 +186,48 @@ impl Tray {
                 0,
                 0,
                 0,
-                (-3isize) as HWND,
+                std::ptr::null_mut(),
                 std::ptr::null_mut(),
                 instance,
                 std::ptr::null_mut(),
             );
 
             let icon = make_icon(instance);
+            ICON.store(icon, Ordering::SeqCst);
 
-            let mut tip = [0u16; 128];
-            for (i, c) in "Cindershift".encode_utf16().enumerate() {
-                tip[i] = c;
-            }
+            // Register the broadcast Explorer sends when the taskbar is (re)created.
+            // The id is dynamic, so it has to be looked up rather than hardcoded.
+            TASKBAR_CREATED.store(
+                RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()),
+                Ordering::SeqCst,
+            );
 
-            let mut data: NotifyIconData = mem::zeroed();
-            data.cb_size = mem::size_of::<NotifyIconData>() as u32;
-            data.hwnd = hwnd;
-            data.uid = TRAY_UID;
-            data.u_flags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
-            data.u_callback_message = WM_TRAY;
-            data.h_icon = icon;
-            data.sz_tip = tip;
-            Shell_NotifyIconW(NIM_ADD, &mut data);
+            // The first add can fail silently at login before the taskbar exists;
+            // the TaskbarCreated handler re-adds the icon once Explorer is ready.
+            add_icon(hwnd);
 
             Tray { hwnd, icon }
         }
     }
+}
+
+/// Build the notification-area data and add the icon. Called on install and again
+/// whenever Explorer broadcasts TaskbarCreated. Returns whether the add succeeded.
+unsafe fn add_icon(hwnd: HWND) -> bool {
+    let mut tip = [0u16; 128];
+    for (i, c) in "Cindershift".encode_utf16().enumerate() {
+        tip[i] = c;
+    }
+
+    let mut data: NotifyIconData = mem::zeroed();
+    data.cb_size = mem::size_of::<NotifyIconData>() as u32;
+    data.hwnd = hwnd;
+    data.uid = TRAY_UID;
+    data.u_flags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    data.u_callback_message = WM_TRAY;
+    data.h_icon = ICON.load(Ordering::SeqCst);
+    data.sz_tip = tip;
+    Shell_NotifyIconW(NIM_ADD, &mut data) != 0
 }
 
 impl Drop for Tray {
@@ -219,6 +250,14 @@ unsafe extern "system" fn tray_wnd_proc(
     wp: WPARAM,
     lp: LPARAM,
 ) -> LRESULT {
+    // Explorer broadcasts this after (re)creating the taskbar. Re-adding the icon
+    // here is what makes it appear reliably at login and survive an Explorer crash.
+    let taskbar_created = TASKBAR_CREATED.load(Ordering::SeqCst);
+    if taskbar_created != 0 && msg == taskbar_created {
+        add_icon(hwnd);
+        return 0;
+    }
+
     match msg {
         WM_TRAY => {
             match (lp & 0xFFFF) as u32 {
