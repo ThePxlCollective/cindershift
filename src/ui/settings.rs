@@ -1,9 +1,11 @@
 //! Slider-based settings window with live screen preview.
 //!
-//! Two sliders — warmth (color temperature) and brightness — update the screen
-//! in real time as you drag them, so you always see exactly what you are
-//! choosing before you commit. Save writes the values as a flat all-day curve.
-//! Cancel puts the screen back the way it was when you opened the window.
+//! A mode toggle picks between "Day cycle" (the screen shifts through the day on
+//! its curve) and "Constant" (it holds one warmth and brightness you set). Three
+//! sliders — warmth, brightness, and cursor — update live as you drag them, so
+//! you see exactly what you are choosing before you commit. Save writes the day
+//! curve or a flat constant depending on the mode; Cancel puts the screen back
+//! the way it was when you opened the window.
 
 use crate::config::Config;
 use crate::schedule::{Curve, ScreenTarget, target_at};
@@ -312,14 +314,14 @@ unsafe fn on_create(hwnd: HWND, lp: LPARAM) -> LRESULT {
     }
 
     // ── Mode: follow the day cycle, or hold steady ──────────────────────────────
-    // Two radios. "Follow" leaves the day curve in charge and greys the warmth and
-    // brightness sliders; "Hold steady" flattens the day to whatever the sliders
+    // Two radios. "Day cycle" leaves the day curve in charge and greys the warmth
+    // and brightness sliders; "Constant" flattens the day to whatever the sliders
     // say. WS_GROUP on the first one makes them an auto-managed radio pair.
-    let rb_follow = CreateWindowExW(0, btc.as_ptr(), wide("Follow the day cycle").as_ptr(),
+    let rb_follow = CreateWindowExW(0, btc.as_ptr(), wide("Day cycle").as_ptr(),
         child | WS_TABSTOP | WS_GROUP | BS_AUTORADIOBUTTON,
         20, 18, 200, 22, hwnd, mk(ID_RB_FOLLOW), inst, std::ptr::null_mut());
     SendMessageW(rb_follow, WM_SETFONT, font as usize, 1);
-    let rb_hold = CreateWindowExW(0, btc.as_ptr(), wide("Hold steady").as_ptr(),
+    let rb_hold = CreateWindowExW(0, btc.as_ptr(), wide("Constant").as_ptr(),
         child | WS_TABSTOP | BS_AUTORADIOBUTTON,
         240, 18, 180, 22, hwnd, mk(ID_RB_HOLD), inst, std::ptr::null_mut());
     SendMessageW(rb_hold, WM_SETFONT, font as usize, 1);

@@ -6,9 +6,10 @@
 //! the normal one back when it turns off. The copy keeps the real cursor's shape
 //! and hotspot, and only changes the color.
 //!
-//! The trick for keeping the shape is to paint a canvas a color nothing uses,
-//! draw the real cursor over it, and then treat whatever still holds that color
-//! as the see through part. Everything else becomes dim red.
+//! The trick for keeping the shape is to draw the real cursor twice, once over a
+//! black background and once over white. Where the two results agree the pixel is
+//! solid; where they differ it is see through by exactly that much. That recovers
+//! the cursor's soft edges cleanly, which a single background color cannot.
 
 use std::ffi::c_void;
 use std::mem::size_of;
@@ -211,60 +212,56 @@ unsafe fn red_copy(system_id: u16, brightness: f32, tint_g: f32, tint_b: f32) ->
     }
     let previous = SelectObject(memory_dc, canvas);
 
-    // Paint the sentinel, draw the cursor, then read the shape back. A 32 bit DIB
-    // stores each pixel as 0xAARRGGBB, so magenta with no alpha is 0x00FF00FF.
-    const SENTINEL: u32 = 0x00FF_00FF;
+    // A 32 bit DIB stores each pixel as 0xAARRGGBB. Draw the cursor over black,
+    // read it back, then draw it over white and read that too.
     let count = (width * height) as usize;
     let canvas_pixels = pixels as *mut u32;
+
     for i in 0..count {
-        *canvas_pixels.add(i) = SENTINEL;
+        *canvas_pixels.add(i) = 0x0000_0000; // black background
+    }
+    DrawIconEx(memory_dc, 0, 0, source, width, height, 0, std::ptr::null_mut(), DI_NORMAL);
+    GdiFlush();
+    let mut on_black = vec![0u32; count];
+    for i in 0..count {
+        on_black[i] = *canvas_pixels.add(i);
+    }
+
+    for i in 0..count {
+        *canvas_pixels.add(i) = 0x00FF_FFFF; // white background
     }
     DrawIconEx(memory_dc, 0, 0, source, width, height, 0, std::ptr::null_mut(), DI_NORMAL);
     GdiFlush();
 
-    // Whatever still holds the sentinel is see through. Everything else keeps its
-    // own light and dark shape, but in red: a pixel's brightness sets how much red
-    // it gets, so the light body turns bright red and the dark outline stays dark.
-    // `brightness` scales how bright the light parts are allowed to go.
+    // Turn each pixel into red while keeping its recovered transparency, so the
+    // edges stay soft. A pixel's own lightness sets how much red it gets: a light
+    // body turns red and a dark outline stays dark to frame the shape against the
+    // screen. `brightness` scales the body but keeps a floor, so a dim cursor is
+    // still clearly red rather than collapsing into a black blob.
     for i in 0..count {
-        let pixel = *canvas_pixels.add(i);
-        let r = ((pixel >> 16) & 0xFF) as f32;
-        let g = ((pixel >> 8) & 0xFF) as f32;
-        let b = (pixel & 0xFF) as f32;
-        // The magenta sentinel and its anti-aliased fringe are the see-through
-        // part. Fringe pixels are a blend of cursor and magenta, so they read
-        // magenta-dominant: red and blue both well above green. Dropping them
-        // (not just the exact sentinel) keeps the cursor from gaining a fat opaque
-        // halo of half-transparent edge pixels, which is what made the black
-        // border look too thick.
-        if b - g > 40.0 && r - g > 40.0 {
+        let cb = on_black[i];
+        let cw = *canvas_pixels.add(i);
+        let (br, bg, bb) = (((cb >> 16) & 0xFF) as i32, ((cb >> 8) & 0xFF) as i32, (cb & 0xFF) as i32);
+        let (wr, wg, wb) = (((cw >> 16) & 0xFF) as i32, ((cw >> 8) & 0xFF) as i32, (cw & 0xFF) as i32);
+        // Agreement between the two backgrounds means opaque; a gap means that
+        // much see-through. Averaging the three channels smooths anti-aliasing.
+        let alpha = (255 - ((wr - br) + (wg - bg) + (wb - bb)) / 3).clamp(0, 255);
+        if alpha == 0 {
             *canvas_pixels.add(i) = 0x0000_0000;
             continue;
         }
-        // How light this part of the cursor is, from 0 (the dark outline) up to 1
-        // (the bright body), scaled by the cursor's own brightness setting.
-        let strength = ((0.299 * r + 0.587 * g + 0.114 * b) / 255.0 * brightness).clamp(0.0, 1.0);
+        // The color captured over black is premultiplied by alpha; undo that to
+        // read the pixel's true lightness.
+        let unmul = 255.0 / alpha as f32;
+        let r = (br as f32 * unmul).min(255.0);
+        let g = (bg as f32 * unmul).min(255.0);
+        let b = (bb as f32 * unmul).min(255.0);
+        let lightness = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0;
+        let strength = ((0.35 + 0.65 * brightness) * lightness).clamp(0.0, 1.0);
         let red = (CURSOR_R * strength) as u32;
         let green = (tint_g * strength) as u32;
         let blue = (tint_b * strength) as u32;
-        *canvas_pixels.add(i) = 0xFF00_0000 | (red << 16) | (green << 8) | blue;
-    }
-
-    // Ring the whole cursor with a one pixel black halo. A red body alone blends
-    // into a red screen, but a dark edge around it separates the shape cleanly
-    // against any background. We work from a snapshot of what was solid so the
-    // halo grows once rather than feeding on itself.
-    let mut was_solid = vec![false; count];
-    for (i, slot) in was_solid.iter_mut().enumerate() {
-        *slot = (*canvas_pixels.add(i) >> 24) != 0;
-    }
-    for y in 0..height {
-        for x in 0..width {
-            let index = (y * width + x) as usize;
-            if !was_solid[index] && touches_solid(&was_solid, width, height, x, y) {
-                *canvas_pixels.add(index) = 0xFF00_0000; // opaque black
-            }
-        }
+        *canvas_pixels.add(i) = ((alpha as u32) << 24) | (red << 16) | (green << 8) | blue;
     }
 
     // A color cursor carries its own alpha, so an all zero mask lets the alpha
@@ -293,21 +290,4 @@ unsafe fn red_copy(system_id: u16, brightness: f32, tint_g: f32, tint_b: f32) ->
     } else {
         Some(cursor)
     }
-}
-
-/// Whether any of the eight neighbors of `(x, y)` is solid in the given map. Used
-/// to draw the halo one pixel outside the cursor's edge.
-fn touches_solid(solid: &[bool], width: i32, height: i32, x: i32, y: i32) -> bool {
-    for dy in -1..=1 {
-        for dx in -1..=1 {
-            if dx == 0 && dy == 0 {
-                continue;
-            }
-            let (nx, ny) = (x + dx, y + dy);
-            if nx >= 0 && nx < width && ny >= 0 && ny < height && solid[(ny * width + nx) as usize] {
-                return true;
-            }
-        }
-    }
-    false
 }
