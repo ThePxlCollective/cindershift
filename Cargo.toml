@@ -1,0 +1,12 @@
+[package]
+name = "cindershift"
+version = "0.1.0"
+edition = "2021"
+description = "A true red light and circadian screen tool that shifts warmth and brightness through the day."
+license = "MIT"
+
+[dependencies]
+# Left empty on purpose for now. The core scheduling logic runs on the standard
+# library alone. The OS specific pieces (the color pipeline, global hotkeys, the
+# tray icon) will each pull in a small, focused crate as they get wired up, so
+# the dependency list stays short and easy to read.
