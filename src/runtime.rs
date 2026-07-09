@@ -207,7 +207,6 @@ mod linux {
     use crate::display;
     use crate::schedule::{location_curves, target_at, Curve};
     use crate::sun;
-    use gtk::prelude::*;
     use std::cell::RefCell;
     use std::rc::Rc;
     use std::sync::atomic::{AtomicBool, Ordering};

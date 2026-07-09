@@ -15,6 +15,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gtk::gdk;
+use gtk::glib::translate::IntoGlib;
 use gtk::prelude::*;
 
 use crate::config::{Config, Location};
@@ -714,7 +715,7 @@ fn capture_combo(parent: &gtk::Dialog) -> Option<Trigger> {
     let dlg_weak = dlg.downgrade();
 
     dlg.connect_key_press_event(move |_, event| {
-        let kv = event.keyval().0;
+        let kv = event.keyval().into_glib();
 
         // Bare modifier keys — ignore
         const MODIFIERS: &[u32] = &[
