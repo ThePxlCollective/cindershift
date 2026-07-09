@@ -16,6 +16,7 @@ mod color;
 mod config;
 mod display;
 mod hotkeys;
+mod overlay;
 mod redmode;
 mod runtime;
 mod schedule;

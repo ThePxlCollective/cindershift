@@ -82,6 +82,9 @@ mod windows {
     // the settings window can follow along when the hotkeys change them.
     static CURRENT_BRIGHT: AtomicU32 = AtomicU32::new(0);
     static CURRENT_WARMTH: AtomicU32 = AtomicU32::new(0);
+    // Last warmth applied by the schedule cycle; used to detect significant shifts
+    // that should trigger the transition overlay.
+    static PREV_CYCLE_WARMTH: AtomicU32 = AtomicU32::new(0);
 
     // Private messages the settings window posts to the run loop. WM_APP is the
     // base for app-defined messages. SET_MODE carries a RedMode index in WPARAM;
@@ -194,6 +197,7 @@ mod windows {
     }
 
     #[link(name = "user32")]
+    #[allow(clashing_extern_declarations)]
     extern "system" {
         fn RegisterHotKey(window: Handle, id: i32, modifiers: u32, key: u32) -> i32;
         fn UnregisterHotKey(window: Handle, id: i32) -> i32;
@@ -343,6 +347,15 @@ mod windows {
         // Publish the applied values for the settings window to follow.
         CURRENT_BRIGHT.store((target.brightness * 100.0).round() as u32, Ordering::SeqCst);
         CURRENT_WARMTH.store(target.warmth_kelvin as u32, Ordering::SeqCst);
+
+        // Trigger the transition overlay when the schedule makes a large warmth
+        // shift (sunrise / sunset transitions). Skip on the very first cycle
+        // (prev = 0) since that is not a transition, just the initial apply.
+        let prev = PREV_CYCLE_WARMTH.swap(target.warmth_kelvin as u32, Ordering::SeqCst);
+        if prev != 0 {
+            let delta = target.warmth_kelvin - prev as f32;
+            crate::overlay::maybe_show_transition(config, delta);
+        }
     }
 
     /// Compute warmth and brightness curves from the config's location and today's
