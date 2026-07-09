@@ -34,6 +34,8 @@ pub struct Config {
     pub const_bright: f32,
     /// Which key or mouse button triggers each action.
     pub bindings: Bindings,
+    /// Whether transition animations play when the mode changes. Defaults to true.
+    pub animations: bool,
 }
 
 /// The on-disk format. Kept separate from Config so the public type does not
@@ -59,6 +61,9 @@ struct ConfigFile {
     lat: Option<f64>,
     #[serde(default)]
     lon: Option<f64>,
+    /// Transition animations between modes. Absent in old configs means true.
+    #[serde(default = "default_true")]
+    animations: bool,
 }
 
 /// One key binding on disk: which action, and the combo that fires it.
@@ -142,6 +147,7 @@ impl Config {
             const_warmth,
             const_bright,
             bindings,
+            animations: file.animations,
         })
     }
 
@@ -190,6 +196,7 @@ impl Config {
             ),
             lat: self.location.as_ref().map(|l| l.latitude),
             lon: self.location.as_ref().map(|l| l.longitude),
+            animations: self.animations,
         };
         toml::to_string_pretty(&file).ok()
     }
@@ -250,6 +257,10 @@ mod tests {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
 fn config_path() -> Option<std::path::PathBuf> {
     let appdata = std::env::var("APPDATA").ok()?;
     Some(
@@ -279,6 +290,7 @@ impl Default for Config {
             const_warmth: 6500.0,
             const_bright: 0.8,
             bindings: Bindings::default(),
+            animations: true,
         }
     }
 }
