@@ -115,6 +115,38 @@ pub struct ScreenTarget {
     pub brightness: f32,
 }
 
+/// Generate warmth and brightness curves anchored to actual sunrise and sunset.
+///
+/// Produces a standard circadian pattern that transitions smoothly around the
+/// provided solar times. Both hours are fractional local time (0.0 = midnight,
+/// 6.5 = 06:30). The curve keeps daylight colour and full brightness through the
+/// day and eases into warm, dim night lighting around the transitions.
+pub fn location_curves(sunrise_hour: f32, sunset_hour: f32) -> (Curve, Curve) {
+    // Compute transition anchor points, guarding against degenerate ranges.
+    let pre_dawn = (sunrise_hour - 1.5).clamp(0.05, 23.9);
+    let post_rise = (sunrise_hour + 0.75).clamp(0.05, 23.9);
+    let pre_set = (sunset_hour - 0.75).max(post_rise + 0.1).clamp(0.05, 23.9);
+    let post_set = (sunset_hour + 1.5).clamp(0.05, 23.9);
+
+    let warmth = Curve::new(vec![
+        (0.0, 1900.0),
+        (pre_dawn, 1900.0),
+        (post_rise, 6500.0),
+        (pre_set, 6500.0),
+        (sunset_hour, 4000.0),
+        (post_set, 2700.0),
+    ]);
+    let brightness = Curve::new(vec![
+        (0.0, 0.30),
+        (pre_dawn, 0.30),
+        (post_rise, 1.00),
+        (pre_set, 1.00),
+        (sunset_hour, 0.70),
+        (post_set, 0.40),
+    ]);
+    (warmth, brightness)
+}
+
 /// Read both curves at the same moment to get the full target for that time.
 pub fn target_at(warmth: &Curve, brightness: &Curve, hour: f32) -> ScreenTarget {
     ScreenTarget {
@@ -193,5 +225,36 @@ mod tests {
         let mut curve = Curve::new(vec![(12.0, 1.0)]);
         curve.remove_point(0);
         assert_eq!(curve.points().len(), 1);
+    }
+
+    #[test]
+    fn location_curves_warm_at_night_bright_at_midday() {
+        let (warmth, brightness) = location_curves(7.0, 20.0);
+        // Pre-dawn should be warm
+        assert!(
+            warmth.value_at(4.0) < 3000.0,
+            "pre-dawn warmth should be warm"
+        );
+        // Mid-morning should be close to daylight
+        assert!(warmth.value_at(10.0) > 5000.0, "daytime should be daylight");
+        // After sunset warmth should drop
+        assert!(warmth.value_at(22.5) < 3500.0, "post-sunset should be warm");
+        // Full brightness during the day
+        assert!(
+            brightness.value_at(12.0) > 0.9,
+            "midday should be full brightness"
+        );
+        // Dim at night
+        assert!(brightness.value_at(3.0) < 0.5, "night should be dim");
+    }
+
+    #[test]
+    fn location_curves_handle_early_sunrise() {
+        // Very early sunrise (polar-adjacent summer); should not panic or produce
+        // degenerate points.
+        let (warmth, brightness) = location_curves(3.0, 22.0);
+        assert!(warmth.points().len() >= 2);
+        assert!(brightness.points().len() >= 2);
+        assert!(brightness.value_at(12.0) > 0.5);
     }
 }

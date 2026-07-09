@@ -19,11 +19,12 @@ mod hotkeys;
 mod redmode;
 mod runtime;
 mod schedule;
+mod sun;
 #[cfg(target_os = "windows")]
 mod tray;
 mod ui;
 
-use config::Config;
+use config::{Config, Location};
 use schedule::target_at;
 
 fn main() {
@@ -34,6 +35,7 @@ fn main() {
         Some("schedule") => print_schedule(),
         Some("reset") => runtime::reset(),
         Some("autostart") => autostart_command(args.next().as_deref()),
+        Some("location") => location_command(args),
         _ => runtime::run(),
     }
 }
@@ -112,6 +114,68 @@ fn autostart_command(action: Option<&str>) {
         }
         Some(other) => {
             println!("Unknown autostart option '{other}'. Use on, off, or status.");
+        }
+    }
+}
+
+fn location_command(mut args: impl Iterator<Item = String>) {
+    match args.next().as_deref() {
+        Some("clear") => {
+            let mut config = Config::load();
+            config.location = None;
+            if config.save() {
+                println!("Location cleared. Day cycle will use fixed clock times.");
+            } else {
+                println!("Could not save config.");
+            }
+        }
+        Some("status") | None => {
+            let config = Config::load();
+            match &config.location {
+                Some(loc) => println!(
+                    "Location: {:.4}°N, {:.4}°E — Day cycle follows real sunrise/sunset.",
+                    loc.latitude, loc.longitude
+                ),
+                None => {
+                    println!("No location set. Day cycle uses fixed clock times.");
+                    println!("Run: cindershift location <lat> <lon>");
+                }
+            }
+        }
+        Some(lat_str) => {
+            let lat = lat_str.parse::<f64>();
+            let lon = args.next().and_then(|s| s.parse::<f64>().ok());
+            match (lat, lon) {
+                (Ok(lat), Some(lon))
+                    if (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon) =>
+                {
+                    let mut config = Config::load();
+                    config.location = Some(Location {
+                        latitude: lat,
+                        longitude: lon,
+                    });
+                    if config.save() {
+                        println!("Location set to {lat:.4}°N, {lon:.4}°E.");
+                        println!("Day cycle will now follow the real sunrise and sunset.");
+                    } else {
+                        println!("Could not save location.");
+                    }
+                }
+                _ => {
+                    println!("Usage: cindershift location <lat> <lon>");
+                    println!("  lat: latitude  in degrees (-90 to 90,   positive = north)");
+                    println!("  lon: longitude in degrees (-180 to 180, positive = east)");
+                    println!();
+                    println!("Examples:");
+                    println!("  cindershift location 40.7128 -74.0060   # New York");
+                    println!("  cindershift location 51.5074 -0.1278    # London");
+                    println!("  cindershift location 35.6762 139.6503   # Tokyo");
+                    println!();
+                    println!("Other:");
+                    println!("  cindershift location status   show the current location");
+                    println!("  cindershift location clear    remove the location");
+                }
+            }
         }
     }
 }

@@ -67,7 +67,7 @@ mod windows {
     use crate::display::{self, Display};
     use crate::hotkeys::Action;
     use crate::redmode::RedMode;
-    use crate::schedule::{target_at, Curve};
+    use crate::schedule::{location_curves, target_at, Curve};
     use std::ffi::c_void;
     use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -208,6 +208,7 @@ mod windows {
     #[link(name = "kernel32")]
     extern "system" {
         fn GetLocalTime(time: *mut SystemTime);
+        fn GetSystemTime(time: *mut SystemTime);
         fn GetCurrentThreadId() -> u32;
     }
 
@@ -332,13 +333,69 @@ mod windows {
         bright_trim: f32,
         warm_trim: f32,
     ) {
-        let mut target = target_at(&config.warmth, &config.brightness, local_hour());
+        let loc = location_sun_curves(config);
+        let warmth = loc.as_ref().map(|(w, _)| w).unwrap_or(&config.warmth);
+        let brightness = loc.as_ref().map(|(_, b)| b).unwrap_or(&config.brightness);
+        let mut target = target_at(warmth, brightness, local_hour());
         target.warmth_kelvin = (target.warmth_kelvin + warm_trim).clamp(WARM_MIN, WARM_MAX);
         target.brightness = (target.brightness + bright_trim).clamp(0.0, 1.0);
         display.apply(target);
         // Publish the applied values for the settings window to follow.
         CURRENT_BRIGHT.store((target.brightness * 100.0).round() as u32, Ordering::SeqCst);
         CURRENT_WARMTH.store(target.warmth_kelvin as u32, Ordering::SeqCst);
+    }
+
+    /// Compute warmth and brightness curves from the config's location and today's
+    /// sun times. Returns None when no location is set or on polar day/night.
+    fn location_sun_curves(config: &Config) -> Option<(Curve, Curve)> {
+        let loc = config.location.as_ref()?;
+        let (y, m, d) = local_date();
+        let jd = crate::sun::to_julian_day(y as i32, m as u32, d as u32);
+        let times = crate::sun::sun_times(loc.latitude, loc.longitude, jd);
+        let offset = utc_offset_hours();
+        let rise_h = (times.sunrise_utc? + offset).rem_euclid(24.0) as f32;
+        let set_h = (times.sunset_utc? + offset).rem_euclid(24.0) as f32;
+        Some(location_curves(rise_h, set_h))
+    }
+
+    /// Today's local date as (year, month, day).
+    fn local_date() -> (u16, u16, u16) {
+        let mut now = blank_systemtime();
+        unsafe { GetLocalTime(&mut now) };
+        (now.year, now.month, now.day)
+    }
+
+    /// UTC offset in fractional hours for the current local timezone.
+    fn utc_offset_hours() -> f64 {
+        let mut local = blank_systemtime();
+        let mut utc = blank_systemtime();
+        unsafe {
+            GetLocalTime(&mut local);
+            GetSystemTime(&mut utc);
+        }
+        let local_min = local.hour as f64 * 60.0 + local.minute as f64;
+        let utc_min = utc.hour as f64 * 60.0 + utc.minute as f64;
+        let mut diff = local_min - utc_min;
+        if diff > 720.0 {
+            diff -= 1440.0;
+        }
+        if diff < -720.0 {
+            diff += 1440.0;
+        }
+        diff / 60.0
+    }
+
+    fn blank_systemtime() -> SystemTime {
+        SystemTime {
+            year: 0,
+            month: 0,
+            day_of_week: 0,
+            day: 0,
+            hour: 0,
+            minute: 0,
+            second: 0,
+            milliseconds: 0,
+        }
     }
 
     /// Carry out a bound action. Red mode cycles; the brightness and warmth actions

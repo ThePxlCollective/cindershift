@@ -54,6 +54,11 @@ struct ConfigFile {
     /// empty means the user really has nothing bound.
     #[serde(default)]
     bindings: Option<Vec<BindingRow>>,
+    /// Optional location for sun-based scheduling. Both must be present to be used.
+    #[serde(default)]
+    lat: Option<f64>,
+    #[serde(default)]
+    lon: Option<f64>,
 }
 
 /// One key binding on disk: which action, and the combo that fires it.
@@ -123,8 +128,15 @@ impl Config {
                 0.8
             }
         });
+        let location = match (file.lat, file.lon) {
+            (Some(lat), Some(lon)) => Some(Location {
+                latitude: lat,
+                longitude: lon,
+            }),
+            _ => None,
+        };
         Some(Config {
-            location: None,
+            location,
             warmth: Curve::new(file.warmth.iter().map(|p| (p[0], p[1])).collect()),
             brightness: Curve::new(file.brightness.iter().map(|p| (p[0], p[1])).collect()),
             const_warmth,
@@ -176,6 +188,8 @@ impl Config {
                     })
                     .collect(),
             ),
+            lat: self.location.as_ref().map(|l| l.latitude),
+            lon: self.location.as_ref().map(|l| l.longitude),
         };
         toml::to_string_pretty(&file).ok()
     }
