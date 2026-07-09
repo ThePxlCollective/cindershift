@@ -1,9 +1,8 @@
 //! Platform adapter traits — the interface every OS backend must implement.
 //!
 //! Each adapter trait defines what Cindershift needs from the operating system.
-//! The Windows implementations live inline below; macOS and Linux fill them in
-//! during their own milestones. Non-Windows builds get no-op stubs so the project
-//! compiles and links everywhere without breaking Windows.
+//! Windows has full implementations; macOS has real code that is not smoke-tested
+//! on this machine; Linux fills in the stubs in the next milestone.
 
 use crate::config::Config;
 use crate::hotkeys::{Action, Bindings};
@@ -158,13 +157,143 @@ mod windows_impl {
 }
 
 // ---------------------------------------------------------------------------
-// Non-Windows stubs — compile-only, all no-ops
+// macOS — implemented, not smoke-tested
 // ---------------------------------------------------------------------------
 
-#[cfg(not(target_os = "windows"))]
-pub use stub_impl::{StubAutostart, StubHotkeys, StubOverlay, StubTray};
+#[cfg(target_os = "macos")]
+mod macos_impl {
+    use super::{Action, AutostartAdapter, Bindings, HotkeyAdapter, OverlayAdapter, TrayAdapter};
+    use crate::config::Config;
+    use std::path::PathBuf;
 
-#[cfg(not(target_os = "windows"))]
+    // -- Autostart --------------------------------------------------------
+    // Writes a LaunchAgent plist to ~/Library/LaunchAgents/ so macOS launches
+    // Cindershift when the user logs in.
+
+    pub struct MacAutostart;
+
+    impl AutostartAdapter for MacAutostart {
+        fn enable_path(&self, path: &str) -> bool {
+            write_launch_agent(path)
+        }
+
+        fn enable(&self) -> bool {
+            match std::env::current_exe() {
+                Ok(p) => write_launch_agent(&p.to_string_lossy()),
+                Err(_) => false,
+            }
+        }
+
+        fn disable(&self) -> bool {
+            let p = agent_path();
+            if p.exists() {
+                std::fs::remove_file(p).is_ok()
+            } else {
+                false
+            }
+        }
+
+        fn is_enabled(&self) -> bool {
+            agent_path().exists()
+        }
+    }
+
+    fn agent_path() -> PathBuf {
+        let home = std::env::var("HOME").unwrap_or_default();
+        PathBuf::from(home).join("Library/LaunchAgents/com.cindershift.app.plist")
+    }
+
+    fn write_launch_agent(exe_path: &str) -> bool {
+        let plist = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" \
+    "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.cindershift.app</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>{exe_path}</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <false/>
+</dict>
+</plist>
+"#
+        );
+        let path = agent_path();
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        std::fs::write(path, plist).is_ok()
+    }
+
+    // -- Overlay ----------------------------------------------------------
+    // A proper animated overlay requires NSWindow, which needs the Objective-C
+    // runtime. Skipped for now; the schedule still runs without it.
+
+    pub struct MacOverlay;
+
+    impl OverlayAdapter for MacOverlay {
+        fn maybe_show(&self, _config: &Config, _warmth_delta: f32) {
+            // TODO: implement via NSWindow + Core Animation when the Obj-C
+            // runtime bridge lands.
+        }
+    }
+
+    // -- Tray -------------------------------------------------------------
+    // NSStatusItem needs the Objective-C runtime and an NSApplication event loop.
+    // The macOS runtime provides a bare CFRunLoop; a full menu bar icon requires
+    // the objc bridge that comes in a later pass.
+
+    pub struct MacTray;
+
+    impl TrayAdapter for MacTray {}
+
+    impl MacTray {
+        pub fn install() -> Self {
+            // TODO: create NSStatusItem via the Obj-C runtime.
+            MacTray
+        }
+    }
+
+    // -- Hotkeys ----------------------------------------------------------
+    // Global hotkeys on macOS use CGEventTap (requires Accessibility permission)
+    // or RegisterEventHotKey (Carbon, deprecated). CGEventTap is wired up once
+    // the CFRunLoop is running; the tap callback posts actions to the runtime.
+    // Left as a stub until the event loop integration lands.
+
+    pub struct MacHotkeys;
+
+    impl MacHotkeys {
+        pub fn new() -> Self {
+            MacHotkeys
+        }
+    }
+
+    impl HotkeyAdapter for MacHotkeys {
+        fn register(&mut self, _bindings: &Bindings) {
+            // TODO: install CGEventTap for each key-bound action.
+        }
+
+        fn unregister(&mut self) {
+            // TODO: remove the CGEventTap.
+        }
+
+        fn action_for_id(&self, _id: i32) -> Option<Action> {
+            None
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Linux stubs — filled in during the Linux milestone (M8)
+// ---------------------------------------------------------------------------
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 mod stub_impl {
     use super::{Action, AutostartAdapter, Bindings, HotkeyAdapter, OverlayAdapter, TrayAdapter};
     use crate::config::Config;
@@ -214,7 +343,13 @@ pub fn active_autostart() -> impl AutostartAdapter {
 }
 
 /// The autostart adapter for the current platform.
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "macos")]
+pub fn active_autostart() -> impl AutostartAdapter {
+    macos_impl::MacAutostart
+}
+
+/// The autostart adapter for the current platform.
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 pub fn active_autostart() -> impl AutostartAdapter {
     stub_impl::StubAutostart
 }

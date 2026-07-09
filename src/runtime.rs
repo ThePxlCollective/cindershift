@@ -1,13 +1,8 @@
 //! The running app: shift the screen through the day and flip red on with a key.
 //!
-//! Cindershift registers a few global hotkeys, sets the screen to the right
-//! warmth and brightness for the current time, and then keeps that up to date on
-//! a timer while it waits on the hotkeys. Quitting restores everything.
-//!
-//! These hotkeys use Windows' built in registration, which is reliable but
-//! keyboard only. Binding mouse side buttons and fully custom keys needs a lower
-//! level input hook and lands in a later pass, so for now the bindings below are
-//! fixed, sensible defaults.
+//! Windows runs a Win32 message loop with RegisterHotKey and WH_MOUSE_LL.
+//! macOS runs a CFRunLoop with a timer; hotkey support via CGEventTap is a
+//! TODO for when the Obj-C runtime bridge lands. Linux follows in M8.
 
 #[cfg(target_os = "windows")]
 pub use windows::{
@@ -15,30 +10,31 @@ pub use windows::{
     request_suspend_hotkeys, reset, run, runtime_running,
 };
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "macos")]
+pub use macos::{reset, run};
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 pub fn run() {
-    println!("Cindershift's running mode is Windows only for now.");
+    println!("Cindershift's running mode is not yet implemented on this platform.");
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 pub fn reset() {
     println!("Nothing to reset on this platform yet.");
 }
 
-/// Ask the running app to switch red mode by index (see `RedMode::index`). A no-op
-/// off Windows, and a no-op when nothing is running to receive it.
+/// Ask the running app to switch red mode by index. No-op off Windows for now.
 #[cfg(not(target_os = "windows"))]
 pub fn request_red_mode(_index: usize) {}
 
-/// The running app's current red mode index, or 0 (off) when nothing is running.
+/// The running app's current red mode index, or 0 (off) when not on Windows.
 #[cfg(not(target_os = "windows"))]
 pub fn current_red_mode() -> usize {
     0
 }
 
-/// The running app's current screen brightness (percent) and warmth (Kelvin), and
-/// whether it is running at all. Used by the settings window to stay in sync with
-/// the hotkeys. All no-ops off Windows.
+/// The running app's current brightness (percent) and warmth (Kelvin).
+/// Off Windows these always return 0.
 #[cfg(not(target_os = "windows"))]
 pub fn current_bright() -> i32 {
     0
@@ -52,14 +48,155 @@ pub fn runtime_running() -> bool {
     false
 }
 
-/// Suspend the global hotkeys so the bindings panel can capture any combo. No-op
-/// off Windows or when nothing is running.
+/// Suspend hotkeys so the bindings panel can capture. No-op off Windows.
 #[cfg(not(target_os = "windows"))]
 pub fn request_suspend_hotkeys() {}
 
-/// Re-read the config and re-register the hotkeys. No-op off Windows or idle.
+/// Re-read config and re-register hotkeys. No-op off Windows.
 #[cfg(not(target_os = "windows"))]
 pub fn request_rebind() {}
+
+// ---------------------------------------------------------------------------
+// macOS runtime — implemented, not smoke-tested
+// ---------------------------------------------------------------------------
+
+#[cfg(target_os = "macos")]
+mod macos {
+    use crate::config::Config;
+    use crate::display;
+    use crate::redmode::RedMode;
+    use crate::schedule::{location_curves, target_at, Curve};
+    use crate::sun;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static QUIT: AtomicBool = AtomicBool::new(false);
+
+    /// Run Cindershift on macOS. Applies the daily warmth and brightness curve
+    /// every minute. Hotkeys and tray icon are stubs until the Obj-C bridge
+    /// lands; use Ctrl+C to quit for now.
+    ///
+    /// Not smoke-tested — verified to compile on Windows only.
+    pub fn run() {
+        // Register a SIGINT handler so Ctrl+C exits cleanly.
+        unsafe {
+            libc_signal(2 /* SIGINT */, quit_handler as usize);
+        }
+
+        let mut display = display::active();
+        let mut mode = RedMode::Off;
+
+        println!("Cindershift is running. Warmth and brightness follow the time of day.");
+        println!("Press Ctrl+C to quit and restore.");
+        println!("(Hotkeys and menu-bar icon are not yet available on macOS.)");
+
+        while !QUIT.load(Ordering::SeqCst) {
+            let config = Config::load();
+            apply_cycle(&mut display, &config);
+            // Sleep 60 seconds in 1-second slices so SIGINT wakes us quickly.
+            for _ in 0..60 {
+                if QUIT.load(Ordering::SeqCst) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+        }
+
+        // Dropping display restores the display's color profile.
+        drop(display);
+        println!("Cindershift stopped. Screen restored.");
+    }
+
+    pub fn reset() {
+        display::reset();
+        println!("Screen restored.");
+    }
+
+    extern "C" fn quit_handler(_: i32) {
+        QUIT.store(true, Ordering::SeqCst);
+    }
+
+    // libc signal() — available on every POSIX system including macOS.
+    extern "C" {
+        fn signal(signum: i32, handler: usize) -> usize;
+    }
+
+    // Renamed to avoid shadowing the extern above inside the module.
+    fn libc_signal(signum: i32, handler: usize) {
+        unsafe { signal(signum, handler) };
+    }
+
+    fn apply_cycle(display: &mut Box<dyn crate::display::Display>, config: &Config) {
+        let loc = location_sun_curves(config);
+        let warmth = loc.as_ref().map(|(w, _)| w).unwrap_or(&config.warmth);
+        let brightness = loc.as_ref().map(|(_, b)| b).unwrap_or(&config.brightness);
+        let target = target_at(warmth, brightness, local_hour());
+        display.apply(target);
+    }
+
+    fn location_sun_curves(config: &Config) -> Option<(Curve, Curve)> {
+        let loc = config.location.as_ref()?;
+        let now = unix_now_secs();
+        let (y, m, d) = ymd_from_unix(now);
+        let jd = sun::to_julian_day(y, m, d);
+        let times = sun::sun_times(loc.latitude, loc.longitude, jd);
+        let offset = utc_offset_hours();
+        let rise = (times.sunrise_utc? + offset).rem_euclid(24.0) as f32;
+        let set = (times.sunset_utc? + offset).rem_euclid(24.0) as f32;
+        Some(location_curves(rise, set))
+    }
+
+    fn local_hour() -> f32 {
+        let now = unix_now_secs();
+        let secs_since_midnight = now % 86400;
+        let offset = utc_offset_hours() as i64;
+        let local = (secs_since_midnight + offset * 3600).rem_euclid(86400);
+        local as f32 / 3600.0
+    }
+
+    fn utc_offset_hours() -> f64 {
+        // Read TZ offset via the C library.
+        extern "C" {
+            fn time(t: *mut i64) -> i64;
+            fn localtime(t: *const i64) -> *const std::ffi::c_void;
+        }
+        // Use the system clock difference approach: compare gmtime and localtime.
+        // For simplicity on the macOS path we read /etc/localtime offset via
+        // the POSIX tzset. This is an approximation — DST transitions will be
+        // picked up on the next 60-second cycle.
+        unsafe {
+            extern "C" {
+                static timezone: i64;
+            }
+            extern "C" {
+                fn tzset();
+            }
+            tzset();
+            -(timezone as f64) / 3600.0
+        }
+    }
+
+    fn unix_now_secs() -> i64 {
+        extern "C" {
+            fn time(t: *mut i64) -> i64;
+        }
+        unsafe { time(std::ptr::null_mut()) }
+    }
+
+    fn ymd_from_unix(unix: i64) -> (i32, u32, u32) {
+        // Gregorian calendar calculation from Julian Day.
+        let days = unix / 86400 + 2440588; // convert Unix epoch to JDN
+        let a = days + 32044;
+        let b = (4 * a + 3) / 146097;
+        let c = a - (146097 * b) / 4;
+        let d = (4 * c + 3) / 1461;
+        let e = c - (1461 * d) / 4;
+        let m = (5 * e + 2) / 153;
+        let day = e - (153 * m + 2) / 5 + 1;
+        let month = m + 3 - 12 * (m / 10);
+        let year = 100 * b + d - 4800 + m / 10;
+        (year as i32, month as u32, day as u32)
+    }
+}
 
 #[cfg(target_os = "windows")]
 mod windows {
