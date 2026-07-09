@@ -664,7 +664,7 @@ fn r_close() -> Rect {
     rect(W - 42, 14, W - 16, 40)
 }
 fn r_gear() -> Rect {
-    rect(W - 80, 12, W - 52, 42)
+    rect(W - 104, 12, W - 52, 42)
 }
 fn r_back() -> Rect {
     rect(16, 12, 48, 42)
@@ -1320,7 +1320,8 @@ unsafe fn draw_card(dc: Handle, state: &State) {
         TEXT,
         state.f_title,
     );
-    draw_gear(dc, state.hovered == HIT_GEAR);
+    let keys_color = if state.hovered == HIT_GEAR { EMBER } else { TEXT_MUTED };
+    text(dc, "Keys", &r_gear(), CENTER, keys_color, state.f_small);
     draw_close(dc, state.hovered == HIT_CLOSE);
 
     // Segmented mode toggle.
@@ -1590,56 +1591,6 @@ unsafe fn draw_cross(dc: Handle, rc: &Rect, inset: i32, width: i32, color: u32) 
     DeleteObject(pen);
 }
 
-/// The gear that opens the bindings panel. A proper cogwheel polygon with 6 teeth,
-/// each tooth built from four polygon points (base-left, tip-left, tip-right, base-right).
-/// Straight chords connect tooth bases across the gaps, giving the characteristic
-/// notched silhouette without needing arc primitives.
-unsafe fn draw_gear(dc: Handle, hover: bool) {
-    let rc = r_gear();
-    let cx = (rc.left + rc.right) / 2;
-    let cy = (rc.top + rc.bottom) / 2;
-    let color = if hover { EMBER } else { TEXT_MUTED };
-
-    const N: usize = 6;
-    const OUTER: f32 = 11.0;
-    const INNER: f32 = 7.0;
-    const HUB: i32 = 3;
-
-    let mut pts = [GdiPoint { x: 0, y: 0 }; N * 4];
-    let tau = std::f32::consts::TAU;
-    // Offset by -π/2 so the first tooth points straight up.
-    let offset = -std::f32::consts::FRAC_PI_2;
-
-    for i in 0..N {
-        let base = offset + (i as f32 / N as f32) * tau;
-        let period = tau / N as f32;
-        // 20% gap → tooth → 20% gap within each period.
-        let a_bl = base + 0.20 * period; // base left
-        let a_tl = base + 0.30 * period; // tip  left
-        let a_tr = base + 0.70 * period; // tip  right
-        let a_br = base + 0.80 * period; // base right
-
-        let pt = |r: f32, a: f32| GdiPoint {
-            x: cx + (a.cos() * r).round() as i32,
-            y: cy + (a.sin() * r).round() as i32,
-        };
-        pts[i * 4] = pt(INNER, a_bl);
-        pts[i * 4 + 1] = pt(OUTER, a_tl);
-        pts[i * 4 + 2] = pt(OUTER, a_tr);
-        pts[i * 4 + 3] = pt(INNER, a_br);
-    }
-
-    let brush = CreateSolidBrush(color);
-    let old_pen = SelectObject(dc, GetStockObject(NULL_PEN));
-    let old_brush = SelectObject(dc, brush);
-    Polygon(dc, pts.as_ptr(), (N * 4) as i32);
-    SelectObject(dc, old_brush);
-    SelectObject(dc, old_pen);
-    DeleteObject(brush);
-
-    // Punch a small hole in the center to make it look like a real gear hub.
-    fill_circle(dc, cx, cy, HUB, rgb(BG_TOP.0, BG_TOP.1, BG_TOP.2), color, 0);
-}
 
 /// A left chevron that returns from the bindings panel to the main page.
 unsafe fn draw_back(dc: Handle, hover: bool) {
