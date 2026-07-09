@@ -290,10 +290,138 @@ mod macos_impl {
 }
 
 // ---------------------------------------------------------------------------
-// Linux stubs — filled in during the Linux milestone (M8)
+// Linux — implemented, not smoke-tested
 // ---------------------------------------------------------------------------
 
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+#[cfg(target_os = "linux")]
+mod linux_impl {
+    use super::{Action, AutostartAdapter, Bindings, HotkeyAdapter, OverlayAdapter, TrayAdapter};
+    use crate::config::Config;
+    use std::path::PathBuf;
+
+    // -- Autostart --------------------------------------------------------
+    // Writes an XDG autostart .desktop file to ~/.config/autostart/ so X11
+    // session managers launch Cindershift at login.
+
+    pub struct LinuxAutostart;
+
+    impl AutostartAdapter for LinuxAutostart {
+        fn enable_path(&self, path: &str) -> bool {
+            write_desktop_entry(path)
+        }
+
+        fn enable(&self) -> bool {
+            match std::env::current_exe() {
+                Ok(p) => write_desktop_entry(&p.to_string_lossy()),
+                Err(_) => false,
+            }
+        }
+
+        fn disable(&self) -> bool {
+            let p = desktop_path();
+            if p.exists() {
+                std::fs::remove_file(p).is_ok()
+            } else {
+                false
+            }
+        }
+
+        fn is_enabled(&self) -> bool {
+            desktop_path().exists()
+        }
+    }
+
+    fn desktop_path() -> PathBuf {
+        let config = std::env::var("XDG_CONFIG_HOME")
+            .unwrap_or_else(|_| format!("{}/.config", std::env::var("HOME").unwrap_or_default()));
+        PathBuf::from(config).join("autostart/cindershift.desktop")
+    }
+
+    fn write_desktop_entry(exe_path: &str) -> bool {
+        let entry = format!(
+            "[Desktop Entry]\n\
+             Type=Application\n\
+             Name=Cindershift\n\
+             Exec={exe_path}\n\
+             Hidden=false\n\
+             NoDisplay=false\n\
+             X-GNOME-Autostart-enabled=true\n"
+        );
+        let path = desktop_path();
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        std::fs::write(path, entry).is_ok()
+    }
+
+    // -- Overlay ----------------------------------------------------------
+    // Requires a composited window with ARGB visual; skipped until the X11
+    // bridge is in place.
+
+    pub struct LinuxOverlay;
+
+    impl OverlayAdapter for LinuxOverlay {
+        fn maybe_show(&self, _config: &Config, _warmth_delta: f32) {
+            // TODO: implement via a composited ARGB X11 window.
+        }
+    }
+
+    // -- Tray -------------------------------------------------------------
+    // The modern Linux tray protocol is StatusNotifierItem over D-Bus (SNI).
+    // Wiring up D-Bus is deferred; a system-tray legacy XEMBED window would
+    // work on older desktops but is not universally supported.
+
+    pub struct LinuxTray;
+
+    impl TrayAdapter for LinuxTray {}
+
+    impl LinuxTray {
+        pub fn install() -> Self {
+            // TODO: register com.cindershift.StatusNotifierItem on the session bus.
+            LinuxTray
+        }
+    }
+
+    // -- Hotkeys ----------------------------------------------------------
+    // XGrabKey grabs a key globally on the root window. Each grabbed key
+    // posts a KeyPress event through the X event loop.
+
+    pub struct LinuxHotkeys {
+        registered: Vec<(i32, Action)>,
+    }
+
+    impl LinuxHotkeys {
+        pub fn new() -> Self {
+            LinuxHotkeys {
+                registered: Vec::new(),
+            }
+        }
+    }
+
+    impl HotkeyAdapter for LinuxHotkeys {
+        fn register(&mut self, _bindings: &Bindings) {
+            // TODO: call XGrabKey for each key-bound action on the root window.
+        }
+
+        fn unregister(&mut self) {
+            // TODO: call XUngrabKey for each registered key.
+            self.registered.clear();
+        }
+
+        fn action_for_id(&self, id: i32) -> Option<Action> {
+            self.registered
+                .iter()
+                .find(|(i, _)| *i == id)
+                .map(|(_, a)| *a)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Stubs for any platform not explicitly handled above
+// ---------------------------------------------------------------------------
+
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
 mod stub_impl {
     use super::{Action, AutostartAdapter, Bindings, HotkeyAdapter, OverlayAdapter, TrayAdapter};
     use crate::config::Config;
@@ -349,7 +477,13 @@ pub fn active_autostart() -> impl AutostartAdapter {
 }
 
 /// The autostart adapter for the current platform.
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+#[cfg(target_os = "linux")]
+pub fn active_autostart() -> impl AutostartAdapter {
+    linux_impl::LinuxAutostart
+}
+
+/// The autostart adapter for the current platform.
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
 pub fn active_autostart() -> impl AutostartAdapter {
     stub_impl::StubAutostart
 }

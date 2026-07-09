@@ -13,12 +13,15 @@ pub use windows::{
 #[cfg(target_os = "macos")]
 pub use macos::{reset, run};
 
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+#[cfg(target_os = "linux")]
+pub use linux::{reset, run};
+
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
 pub fn run() {
     println!("Cindershift's running mode is not yet implemented on this platform.");
 }
 
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
 pub fn reset() {
     println!("Nothing to reset on this platform yet.");
 }
@@ -185,6 +188,132 @@ mod macos {
     fn ymd_from_unix(unix: i64) -> (i32, u32, u32) {
         // Gregorian calendar calculation from Julian Day.
         let days = unix / 86400 + 2440588; // convert Unix epoch to JDN
+        let a = days + 32044;
+        let b = (4 * a + 3) / 146097;
+        let c = a - (146097 * b) / 4;
+        let d = (4 * c + 3) / 1461;
+        let e = c - (1461 * d) / 4;
+        let m = (5 * e + 2) / 153;
+        let day = e - (153 * m + 2) / 5 + 1;
+        let month = m + 3 - 12 * (m / 10);
+        let year = 100 * b + d - 4800 + m / 10;
+        (year as i32, month as u32, day as u32)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Linux runtime — implemented, not smoke-tested
+// ---------------------------------------------------------------------------
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use crate::config::Config;
+    use crate::display;
+    use crate::redmode::RedMode;
+    use crate::schedule::{location_curves, target_at, Curve};
+    use crate::sun;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static QUIT: AtomicBool = AtomicBool::new(false);
+
+    /// Run Cindershift on Linux. Applies the daily warmth and brightness curve
+    /// every minute via XRandR gamma. Hotkeys and tray icon are stubs until
+    /// the XGrabKey and StatusNotifierItem bridges land.
+    ///
+    /// Not smoke-tested — implemented for Linux but built on Windows only.
+    pub fn run() {
+        unsafe {
+            libc_signal(2 /* SIGINT */, quit_handler as usize);
+            libc_signal(15 /* SIGTERM */, quit_handler as usize);
+        }
+
+        let mut display = display::active();
+
+        println!("Cindershift is running. Warmth and brightness follow the time of day.");
+        println!("Press Ctrl+C to quit and restore.");
+        println!("(Hotkeys and tray icon are not yet available on Linux.)");
+
+        while !QUIT.load(Ordering::SeqCst) {
+            let config = Config::load();
+            apply_cycle(&mut display, &config);
+            for _ in 0..60 {
+                if QUIT.load(Ordering::SeqCst) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+        }
+
+        drop(display);
+        println!("Cindershift stopped. Screen restored.");
+    }
+
+    pub fn reset() {
+        display::reset();
+        println!("Screen restored.");
+    }
+
+    extern "C" fn quit_handler(_: i32) {
+        QUIT.store(true, Ordering::SeqCst);
+    }
+
+    extern "C" {
+        fn signal(signum: i32, handler: usize) -> usize;
+    }
+
+    fn libc_signal(signum: i32, handler: usize) {
+        unsafe { signal(signum, handler) };
+    }
+
+    fn apply_cycle(display: &mut Box<dyn crate::display::Display>, config: &Config) {
+        let loc = location_sun_curves(config);
+        let warmth = loc.as_ref().map(|(w, _)| w).unwrap_or(&config.warmth);
+        let brightness = loc.as_ref().map(|(_, b)| b).unwrap_or(&config.brightness);
+        let target = target_at(warmth, brightness, local_hour());
+        display.apply(target);
+    }
+
+    fn location_sun_curves(config: &Config) -> Option<(Curve, Curve)> {
+        let loc = config.location.as_ref()?;
+        let now = unix_now_secs();
+        let (y, m, d) = ymd_from_unix(now);
+        let jd = sun::to_julian_day(y, m, d);
+        let times = sun::sun_times(loc.latitude, loc.longitude, jd);
+        let offset = utc_offset_hours();
+        let rise = (times.sunrise_utc? + offset).rem_euclid(24.0) as f32;
+        let set = (times.sunset_utc? + offset).rem_euclid(24.0) as f32;
+        Some(location_curves(rise, set))
+    }
+
+    fn local_hour() -> f32 {
+        let now = unix_now_secs();
+        let offset = utc_offset_hours() as i64;
+        let local = (now % 86400 + offset * 3600).rem_euclid(86400);
+        local as f32 / 3600.0
+    }
+
+    fn utc_offset_hours() -> f64 {
+        extern "C" {
+            static timezone: i64;
+        }
+        extern "C" {
+            fn tzset();
+        }
+        unsafe {
+            tzset();
+            -(timezone as f64) / 3600.0
+        }
+    }
+
+    fn unix_now_secs() -> i64 {
+        extern "C" {
+            fn time(t: *mut i64) -> i64;
+        }
+        unsafe { time(std::ptr::null_mut()) }
+    }
+
+    fn ymd_from_unix(unix: i64) -> (i32, u32, u32) {
+        let days = unix / 86400 + 2440588;
         let a = days + 32044;
         let b = (4 * a + 3) / 146097;
         let c = a - (146097 * b) / 4;
