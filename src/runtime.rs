@@ -247,13 +247,13 @@ mod linux {
             gtk::glib::timeout_add_seconds_local(60, move || {
                 if QUIT.load(Ordering::SeqCst) {
                     gtk::main_quit();
-                    return gtk::glib::ControlFlow::Break(());
+                    return gtk::glib::ControlFlow::Break;
                 }
                 if let Some(ref mut d) = *d_ref.borrow_mut() {
                     let config = Config::load();
                     apply_cycle(d, &config);
                 }
-                gtk::glib::ControlFlow::Continue(())
+                gtk::glib::ControlFlow::Continue
             });
         }
 
@@ -261,9 +261,9 @@ mod linux {
         gtk::glib::timeout_add_seconds_local(1, move || {
             if QUIT.load(Ordering::SeqCst) {
                 gtk::main_quit();
-                gtk::glib::ControlFlow::Break(())
+                gtk::glib::ControlFlow::Break
             } else {
-                gtk::glib::ControlFlow::Continue(())
+                gtk::glib::ControlFlow::Continue
             }
         });
 

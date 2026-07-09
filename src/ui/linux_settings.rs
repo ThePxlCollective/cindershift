@@ -714,7 +714,7 @@ fn capture_combo(parent: &gtk::Dialog) -> Option<Trigger> {
     let dlg_weak = dlg.downgrade();
 
     dlg.connect_key_press_event(move |_, event| {
-        let kv = u32::from(event.keyval());
+        let kv = event.keyval().0;
 
         // Bare modifier keys — ignore
         const MODIFIERS: &[u32] = &[
