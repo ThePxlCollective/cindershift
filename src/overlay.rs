@@ -10,8 +10,14 @@
 #[cfg(not(target_os = "windows"))]
 pub fn maybe_show_transition(_config: &crate::config::Config, _warmth_delta: f32) {}
 
+#[cfg(not(target_os = "windows"))]
+pub fn force_show_overlay() {}
+
 #[cfg(target_os = "windows")]
 pub use windows_impl::maybe_show_transition;
+
+#[cfg(target_os = "windows")]
+pub use windows_impl::force_show_overlay;
 
 #[cfg(target_os = "windows")]
 mod windows_impl {
@@ -430,6 +436,39 @@ mod windows_impl {
         for mrc in monitors {
             let ph = phrase.clone();
             std::thread::spawn(move || show_overlay(ph, is_warming, mrc));
+        }
+    }
+
+    /// Trigger the sunset animation immediately on all monitors, bypassing the
+    /// rate limit, idle check, and warmth threshold. Used by the tray menu.
+    pub fn force_show_overlay() {
+        LAST_SHOWN_TICK.store(0, Ordering::SeqCst);
+        OVERLAY_DISMISSED.store(false, Ordering::SeqCst);
+
+        let tick = unsafe { GetTickCount() };
+        let phrase = PHRASES_WARMING[(tick as usize) % PHRASES_WARMING.len()].to_string();
+
+        let mut monitors: Vec<Rect> = Vec::new();
+        unsafe {
+            EnumDisplayMonitors(
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                collect_monitor,
+                &mut monitors as *mut _ as isize,
+            );
+        }
+        if monitors.is_empty() {
+            monitors.push(Rect {
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 1080,
+            });
+        }
+        LAST_SHOWN_TICK.store(tick, Ordering::SeqCst);
+        for mrc in monitors {
+            let ph = phrase.clone();
+            std::thread::spawn(move || show_overlay(ph, true, mrc));
         }
     }
 

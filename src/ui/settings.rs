@@ -344,6 +344,7 @@ extern "system" {
     fn ReleaseCapture() -> BOOL;
     fn SetWindowRgn(hwnd: HWND, rgn: Handle, redraw: BOOL) -> i32;
     fn DrawTextW(dc: Handle, text: *const u16, count: i32, rc: *mut Rect, format: u32) -> i32;
+    fn BringWindowToTop(hwnd: HWND) -> BOOL;
 }
 
 #[link(name = "gdi32")]
@@ -475,6 +476,13 @@ pub fn open() {
         );
         drop(Box::from_raw(init));
 
+        // If the window failed to create (e.g. system resource exhaustion), bail
+        // out now — entering the message loop with a null hwnd would block forever
+        // because WM_DESTROY would never fire and PostQuitMessage would never run.
+        if hwnd.is_null() {
+            return;
+        }
+
         // Rounded corners for the whole card.
         SetWindowRgn(hwnd, CreateRoundRectRgn(0, 0, W + 1, H + 1, 22, 22), 1);
 
@@ -488,6 +496,7 @@ pub fn open() {
         SetWindowPos(hwnd, std::ptr::null_mut(), cx, cy, 0, 0, 0x0001 | 0x0004);
 
         ShowWindow(hwnd, SW_SHOW);
+        BringWindowToTop(hwnd);
         SetForegroundWindow(hwnd);
         SetFocus(hwnd); // so the bindings panel can read key presses
 

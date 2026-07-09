@@ -44,6 +44,7 @@ const TPM_RIGHTALIGN: u32 = 0x0008;
 
 const ID_SETTINGS: usize = 1001;
 const ID_QUIT: usize = 1002;
+const ID_TEST_OVERLAY: usize = 1003;
 const TRAY_UID: u32 = 1;
 
 static SETTINGS_OPEN: AtomicBool = AtomicBool::new(false);
@@ -134,6 +135,8 @@ extern "system" {
         xor_bits: *const u8,
     ) -> HICON;
     fn DestroyIcon(icon: HICON) -> i32;
+    fn FindWindowW(class: *const u16, name: *const u16) -> HWND;
+    fn BringWindowToTop(hwnd: HWND) -> i32;
 }
 
 #[link(name = "kernel32")]
@@ -267,6 +270,7 @@ unsafe extern "system" fn tray_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
         WM_COMMAND => {
             match wp & 0xFFFF {
                 ID_SETTINGS => open_settings(),
+                ID_TEST_OVERLAY => crate::overlay::force_show_overlay(),
                 ID_QUIT => PostQuitMessage(0),
                 _ => {}
             }
@@ -277,26 +281,45 @@ unsafe extern "system" fn tray_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
 }
 
 fn open_settings() {
-    if !SETTINGS_OPEN.swap(true, Ordering::SeqCst) {
-        std::thread::spawn(|| {
-            // Reset the guard on the way out no matter how the window loop ends
-            // (normal close or a panic that unwinds the thread), so a single bad
-            // window can never permanently block Settings from opening again.
-            struct Guard;
-            impl Drop for Guard {
-                fn drop(&mut self) {
-                    SETTINGS_OPEN.store(false, Ordering::SeqCst);
-                }
+    // If there's an existing settings window, surface it rather than
+    // ignoring the click or trying to open a second one.
+    if SETTINGS_OPEN.load(Ordering::SeqCst) {
+        unsafe {
+            let hwnd = FindWindowW(wide("CinderSettings").as_ptr(), std::ptr::null());
+            if !hwnd.is_null() {
+                SetForegroundWindow(hwnd);
+                BringWindowToTop(hwnd);
+                return;
             }
-            let _guard = Guard;
-            ui::settings::open();
-        });
+            // Flag is true but no window exists — the settings thread died
+            // without clearing it. Reset so we can open fresh.
+            SETTINGS_OPEN.store(false, Ordering::SeqCst);
+        }
     }
+    if SETTINGS_OPEN.swap(true, Ordering::SeqCst) {
+        return; // Another thread claimed the slot between our check and swap.
+    }
+    std::thread::spawn(|| {
+        struct Guard;
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                SETTINGS_OPEN.store(false, Ordering::SeqCst);
+            }
+        }
+        let _guard = Guard;
+        ui::settings::open();
+    });
 }
 
 unsafe fn show_menu(hwnd: HWND) {
     let hmenu = CreatePopupMenu();
     AppendMenuW(hmenu, MF_STRING, ID_SETTINGS, wide("Settings").as_ptr());
+    AppendMenuW(
+        hmenu,
+        MF_STRING,
+        ID_TEST_OVERLAY,
+        wide("Preview animation").as_ptr(),
+    );
     AppendMenuW(hmenu, MF_SEPARATOR, 0, std::ptr::null());
     AppendMenuW(hmenu, MF_STRING, ID_QUIT, wide("Quit").as_ptr());
 
