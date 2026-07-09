@@ -757,7 +757,7 @@ fn capture_combo(parent: &gtk::Dialog) -> Option<Trigger> {
     unsafe { dlg.destroy() };
 
     if resp == gtk::ResponseType::Accept {
-        captured.borrow().clone()
+        *captured.borrow()
     } else {
         None
     }

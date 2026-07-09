@@ -24,14 +24,14 @@ use std::sync::{Arc, Mutex};
 // ── Raw ObjC plumbing ────────────────────────────────────────────────────────
 
 type Id = *mut c_void;
-type SEL = *const c_void;
+type Sel = *const c_void;
 type Class = *mut c_void;
-type BOOL = i8;
+type Bool = i8;
 type NSInteger = isize;
 type CGFloat = f64;
 
-const YES: BOOL = 1;
-const NO: BOOL = 0;
+const YES: Bool = 1;
+const NO: Bool = 0;
 
 // NSWindowStyleMask bits.
 const TITLED: usize = 1;
@@ -64,8 +64,8 @@ const OFF: NSInteger = 0;
 #[link(name = "objc")]
 extern "C" {
     fn objc_getClass(name: *const u8) -> Class;
-    fn sel_registerName(name: *const u8) -> SEL;
-    fn objc_msgSend(receiver: Id, sel: SEL, ...) -> Id;
+    fn sel_registerName(name: *const u8) -> Sel;
+    fn objc_msgSend(receiver: Id, sel: Sel, ...) -> Id;
 }
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -81,7 +81,7 @@ extern "C" {}
 
 // ── Safe helpers ─────────────────────────────────────────────────────────────
 
-fn sel(name: &str) -> SEL {
+fn sel(name: &str) -> Sel {
     let cstr = format!("{}\0", name);
     unsafe { sel_registerName(cstr.as_ptr()) }
 }
@@ -94,16 +94,16 @@ fn cls(name: &str) -> Class {
 // objc_msgSend is variadic; each call shape needs its own cast.
 macro_rules! msg {
     ($recv:expr, $sel:expr) => {{
-        let f: unsafe extern "C" fn(Id, SEL) -> Id = std::mem::transmute(objc_msgSend as *const ());
+        let f: unsafe extern "C" fn(Id, Sel) -> Id = std::mem::transmute(objc_msgSend as *const ());
         f($recv, $sel)
     }};
     ($recv:expr, $sel:expr, $a1:expr) => {{
-        let f: unsafe extern "C" fn(Id, SEL, Id) -> Id =
+        let f: unsafe extern "C" fn(Id, Sel, Id) -> Id =
             std::mem::transmute(objc_msgSend as *const ());
         f($recv, $sel, $a1)
     }};
     ($recv:expr, $sel:expr, $a1:expr, $a2:expr) => {{
-        let f: unsafe extern "C" fn(Id, SEL, Id, Id) -> Id =
+        let f: unsafe extern "C" fn(Id, Sel, Id, Id) -> Id =
             std::mem::transmute(objc_msgSend as *const ());
         f($recv, $sel, $a1, $a2)
     }};
@@ -111,12 +111,12 @@ macro_rules! msg {
 
 macro_rules! msg_bool {
     ($recv:expr, $sel:expr) => {{
-        let f: unsafe extern "C" fn(Id, SEL) -> BOOL =
+        let f: unsafe extern "C" fn(Id, Sel) -> Bool =
             std::mem::transmute(objc_msgSend as *const ());
         f($recv, $sel)
     }};
     ($recv:expr, $sel:expr, $a1:expr) => {{
-        let f: unsafe extern "C" fn(Id, SEL, BOOL) -> Id =
+        let f: unsafe extern "C" fn(Id, Sel, Bool) -> Id =
             std::mem::transmute(objc_msgSend as *const ());
         f($recv, $sel, $a1)
     }};
@@ -124,12 +124,12 @@ macro_rules! msg_bool {
 
 macro_rules! msg_float {
     ($recv:expr, $sel:expr) => {{
-        let f: unsafe extern "C" fn(Id, SEL) -> CGFloat =
+        let f: unsafe extern "C" fn(Id, Sel) -> CGFloat =
             std::mem::transmute(objc_msgSend as *const ());
         f($recv, $sel)
     }};
     ($recv:expr, $sel:expr, $a1:expr) => {{
-        let f: unsafe extern "C" fn(Id, SEL, CGFloat) -> Id =
+        let f: unsafe extern "C" fn(Id, Sel, CGFloat) -> Id =
             std::mem::transmute(objc_msgSend as *const ());
         f($recv, $sel, $a1)
     }};
@@ -137,12 +137,12 @@ macro_rules! msg_float {
 
 macro_rules! msg_int {
     ($recv:expr, $sel:expr) => {{
-        let f: unsafe extern "C" fn(Id, SEL) -> NSInteger =
+        let f: unsafe extern "C" fn(Id, Sel) -> NSInteger =
             std::mem::transmute(objc_msgSend as *const ());
         f($recv, $sel)
     }};
     ($recv:expr, $sel:expr, $a1:expr) => {{
-        let f: unsafe extern "C" fn(Id, SEL, NSInteger) -> Id =
+        let f: unsafe extern "C" fn(Id, Sel, NSInteger) -> Id =
             std::mem::transmute(objc_msgSend as *const ());
         f($recv, $sel, $a1)
     }};
@@ -171,7 +171,7 @@ unsafe fn nsstr(s: &str) -> Id {
     let bytes = s.as_ptr();
     let len = s.len() as NSInteger;
     // UTF-8 encoding = 4
-    let f: unsafe extern "C" fn(Id, SEL, *const u8, NSInteger, NSInteger) -> Id =
+    let f: unsafe extern "C" fn(Id, Sel, *const u8, NSInteger, NSInteger) -> Id =
         std::mem::transmute(objc_msgSend as *const ());
     f(alloc, sel("initWithBytes:length:encoding:"), bytes, len, 4)
 }
@@ -180,7 +180,7 @@ unsafe fn nsstr(s: &str) -> Id {
 unsafe fn str_from_textfield(field: Id) -> String {
     let nsstr_obj: Id = msg!(field, sel("stringValue"));
     let cstr_ptr: *const u8 = {
-        let f: unsafe extern "C" fn(Id, SEL) -> *const u8 =
+        let f: unsafe extern "C" fn(Id, Sel) -> *const u8 =
             std::mem::transmute(objc_msgSend as *const ());
         f(nsstr_obj, sel("UTF8String"))
     };
@@ -195,7 +195,7 @@ unsafe fn str_from_textfield(field: Id) -> String {
 // Set the string value of an NSTextField.
 unsafe fn set_textfield(field: Id, s: &str) {
     let ns = nsstr(s);
-    let f: unsafe extern "C" fn(Id, SEL, Id) -> Id = std::mem::transmute(objc_msgSend as *const ());
+    let f: unsafe extern "C" fn(Id, Sel, Id) -> Id = std::mem::transmute(objc_msgSend as *const ());
     f(field, sel("setStringValue:"), ns);
 }
 
@@ -204,16 +204,16 @@ unsafe fn make_label(text: &str, x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat)
     let cls = cls("NSTextField");
     let alloc: Id = msg!(cls, sel("alloc"));
     let r = NSRect::new(x, y, w, h);
-    let f: unsafe extern "C" fn(Id, SEL, NSRect) -> Id =
+    let f: unsafe extern "C" fn(Id, Sel, NSRect) -> Id =
         std::mem::transmute(objc_msgSend as *const ());
     let view = f(alloc, sel("initWithFrame:"), r);
     let ns = nsstr(text);
-    let f2: unsafe extern "C" fn(Id, SEL, Id) -> Id =
+    let f2: unsafe extern "C" fn(Id, Sel, Id) -> Id =
         std::mem::transmute(objc_msgSend as *const ());
     f2(view, sel("setStringValue:"), ns);
-    msg_bool!(view, sel("setEditable:"), NO as BOOL);
-    msg_bool!(view, sel("setBezeled:"), NO as BOOL);
-    msg_bool!(view, sel("setDrawsBackground:"), NO as BOOL);
+    msg_bool!(view, sel("setEditable:"), NO as Bool);
+    msg_bool!(view, sel("setBezeled:"), NO as Bool);
+    msg_bool!(view, sel("setDrawsBackground:"), NO as Bool);
     view
 }
 
@@ -229,11 +229,11 @@ unsafe fn make_textfield(
     let cls = cls("NSTextField");
     let alloc: Id = msg!(cls, sel("alloc"));
     let r = NSRect::new(x, y, w, h);
-    let f: unsafe extern "C" fn(Id, SEL, NSRect) -> Id =
+    let f: unsafe extern "C" fn(Id, Sel, NSRect) -> Id =
         std::mem::transmute(objc_msgSend as *const ());
     let view = f(alloc, sel("initWithFrame:"), r);
     let ph = nsstr(placeholder);
-    let f2: unsafe extern "C" fn(Id, SEL, Id) -> Id =
+    let f2: unsafe extern "C" fn(Id, Sel, Id) -> Id =
         std::mem::transmute(objc_msgSend as *const ());
     f2(view, sel("setPlaceholderString:"), ph);
     msg_int!(view, sel("setTag:"), tag);
@@ -252,11 +252,11 @@ unsafe fn make_button(
     let cls = cls("NSButton");
     let alloc: Id = msg!(cls, sel("alloc"));
     let r = NSRect::new(x, y, w, h);
-    let f: unsafe extern "C" fn(Id, SEL, NSRect) -> Id =
+    let f: unsafe extern "C" fn(Id, Sel, NSRect) -> Id =
         std::mem::transmute(objc_msgSend as *const ());
     let btn = f(alloc, sel("initWithFrame:"), r);
     let ns = nsstr(title);
-    let f2: unsafe extern "C" fn(Id, SEL, Id) -> Id =
+    let f2: unsafe extern "C" fn(Id, Sel, Id) -> Id =
         std::mem::transmute(objc_msgSend as *const ());
     f2(btn, sel("setTitle:"), ns);
     msg_int!(btn, sel("setBezelStyle:"), ROUNDED);
@@ -276,7 +276,7 @@ unsafe fn make_radio(
 ) -> Id {
     let btn = make_button(title, x, y, w, h, tag);
     // NSButton type: NSButtonTypeRadio = 4
-    let f: unsafe extern "C" fn(Id, SEL, NSInteger) -> Id =
+    let f: unsafe extern "C" fn(Id, Sel, NSInteger) -> Id =
         std::mem::transmute(objc_msgSend as *const ());
     f(btn, sel("setButtonType:"), 4);
     msg_int!(btn, sel("setState:"), if on { ON } else { OFF });
@@ -284,6 +284,7 @@ unsafe fn make_radio(
 }
 
 // Create an NSSlider.
+#[allow(clippy::too_many_arguments)]
 unsafe fn make_slider(
     min: CGFloat,
     max: CGFloat,
@@ -297,7 +298,7 @@ unsafe fn make_slider(
     let cls = cls("NSSlider");
     let alloc: Id = msg!(cls, sel("alloc"));
     let r = NSRect::new(x, y, w, h);
-    let f: unsafe extern "C" fn(Id, SEL, NSRect) -> Id =
+    let f: unsafe extern "C" fn(Id, Sel, NSRect) -> Id =
         std::mem::transmute(objc_msgSend as *const ());
     let s = f(alloc, sel("initWithFrame:"), r);
     msg_float!(s, sel("setMinValue:"), min);
@@ -309,14 +310,14 @@ unsafe fn make_slider(
 
 // Find a view with a given tag inside a parent view.
 unsafe fn view_with_tag(parent: Id, tag: NSInteger) -> Id {
-    let f: unsafe extern "C" fn(Id, SEL, NSInteger) -> Id =
+    let f: unsafe extern "C" fn(Id, Sel, NSInteger) -> Id =
         std::mem::transmute(objc_msgSend as *const ());
     f(parent, sel("viewWithTag:"), tag)
 }
 
 // Add a subview to a parent.
 unsafe fn add_subview(parent: Id, child: Id) {
-    let f: unsafe extern "C" fn(Id, SEL, Id) -> Id = std::mem::transmute(objc_msgSend as *const ());
+    let f: unsafe extern "C" fn(Id, Sel, Id) -> Id = std::mem::transmute(objc_msgSend as *const ());
     f(parent, sel("addSubview:"), child);
 }
 
@@ -365,19 +366,19 @@ unsafe fn open_cocoa_panel(state: Arc<Mutex<WinState>>) {
     // Initialize NSApplication so we can show dialogs.
     let app_cls = cls("NSApplication");
     let _app: Id = {
-        let f: unsafe extern "C" fn(Class, SEL) -> Id =
+        let f: unsafe extern "C" fn(Class, Sel) -> Id =
             std::mem::transmute(objc_msgSend as *const ());
         f(app_cls, sel("sharedApplication"))
     };
 
     // Activation policy: NSApplicationActivationPolicyAccessory = 1
     // (no dock icon while running as an agent)
-    let f_policy: unsafe extern "C" fn(Id, SEL, NSInteger) -> BOOL =
+    let f_policy: unsafe extern "C" fn(Id, Sel, NSInteger) -> Bool =
         std::mem::transmute(objc_msgSend as *const ());
     f_policy(NSApp, sel("setActivationPolicy:"), 1);
 
     // Activate so our window comes to front.
-    let f_act: unsafe extern "C" fn(Id, SEL, BOOL) -> Id =
+    let f_act: unsafe extern "C" fn(Id, Sel, Bool) -> Id =
         std::mem::transmute(objc_msgSend as *const ());
     f_act(NSApp, sel("activateIgnoringOtherApps:"), YES);
 
@@ -385,7 +386,7 @@ unsafe fn open_cocoa_panel(state: Arc<Mutex<WinState>>) {
     let win_cls = cls("NSWindow");
     let alloc: Id = msg!(win_cls, sel("alloc"));
     let style_mask = TITLED | CLOSABLE | UTILITY_WINDOW;
-    let f_init: unsafe extern "C" fn(Id, SEL, NSRect, usize, usize, BOOL) -> Id =
+    let f_init: unsafe extern "C" fn(Id, Sel, NSRect, usize, usize, Bool) -> Id =
         std::mem::transmute(objc_msgSend as *const ());
     let win = f_init(
         alloc,
@@ -397,7 +398,7 @@ unsafe fn open_cocoa_panel(state: Arc<Mutex<WinState>>) {
     );
 
     let title = nsstr("Cindershift");
-    let f2: unsafe extern "C" fn(Id, SEL, Id) -> Id =
+    let f2: unsafe extern "C" fn(Id, Sel, Id) -> Id =
         std::mem::transmute(objc_msgSend as *const ());
     f2(win, sel("setTitle:"), title);
 
@@ -427,10 +428,10 @@ unsafe fn open_cocoa_panel(state: Arc<Mutex<WinState>>) {
     let title_lbl = make_label("Cindershift", margin, 396.0, 200.0, 28.0);
     // Set font size 18 bold
     let font_cls = cls("NSFont");
-    let f_font: unsafe extern "C" fn(Class, SEL, CGFloat) -> Id =
+    let f_font: unsafe extern "C" fn(Class, Sel, CGFloat) -> Id =
         std::mem::transmute(objc_msgSend as *const ());
     let font = f_font(font_cls, sel("boldSystemFontOfSize:"), 18.0);
-    let f_setfont: unsafe extern "C" fn(Id, SEL, Id) -> Id =
+    let f_setfont: unsafe extern "C" fn(Id, Sel, Id) -> Id =
         std::mem::transmute(objc_msgSend as *const ());
     f_setfont(title_lbl, sel("setFont:"), font);
     add_subview(content, title_lbl);
@@ -604,7 +605,7 @@ unsafe fn run_modal_loop(win: Id, content: Id, state: Arc<Mutex<WinState>>) {
     // Instead of runModalForWindow (complex delegate setup), we use a simpler
     // approach: run a timed loop checking window visibility.
     let run_loop = {
-        let f: unsafe extern "C" fn(Class, SEL) -> Id =
+        let f: unsafe extern "C" fn(Class, Sel) -> Id =
             std::mem::transmute(objc_msgSend as *const ());
         f(cls("NSRunLoop"), sel("mainRunLoop"))
     };
@@ -613,16 +614,16 @@ unsafe fn run_modal_loop(win: Id, content: Id, state: Arc<Mutex<WinState>>) {
         // Run the event loop for 0.1 seconds
         let interval = 0.1f64;
         let date_cls = cls("NSDate");
-        let f_date: unsafe extern "C" fn(Class, SEL, CGFloat) -> Id =
+        let f_date: unsafe extern "C" fn(Class, Sel, CGFloat) -> Id =
             std::mem::transmute(objc_msgSend as *const ());
         let until = f_date(date_cls, sel("dateWithTimeIntervalSinceNow:"), interval);
-        let f_run: unsafe extern "C" fn(Id, SEL, Id, Id) -> BOOL =
+        let f_run: unsafe extern "C" fn(Id, Sel, Id, Id) -> Bool =
             std::mem::transmute(objc_msgSend as *const ());
         let common_modes = nsstr("kCFRunLoopCommonModes");
         f_run(run_loop, sel("runMode:beforeDate:"), common_modes, until);
 
         // Check if the window is still visible
-        let is_visible: BOOL = msg_bool!(win, sel("isVisible"));
+        let is_visible: Bool = msg_bool!(win, sel("isVisible"));
         if is_visible == NO {
             break;
         }
