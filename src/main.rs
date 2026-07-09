@@ -19,6 +19,7 @@ mod hotkeys;
 mod redmode;
 mod runtime;
 mod schedule;
+#[cfg(target_os = "windows")]
 mod tray;
 mod ui;
 
@@ -81,7 +82,10 @@ fn install_command() {
         println!("Installed to {}", install_path.display());
         println!("Cindershift will launch automatically when you log in.");
     } else {
-        println!("Installed to {} but could not set autostart.", install_path.display());
+        println!(
+            "Installed to {} but could not set autostart.",
+            install_path.display()
+        );
         println!("Run `cindershift autostart on` manually if you want launch-at-login.");
     }
 }

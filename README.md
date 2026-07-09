@@ -2,16 +2,16 @@
 
 I built this because working late kept giving me headaches that carried into the next day. I use OLED monitors, which look incredible but I've found that they make it worse. I discovered that switching to a real red light at night actually helped. I ended up trying several apps but they all just throw a red tint over your screen, which doesn't really do much. I wanted the real thing.
 
-Cindershift shifts the color and brightness of your screen through the day so your eyes aren't getting hit with blue light late at night. You set your location, pick how warm and how dim you want it at different points in the day, and it handles the rest in the background. When you really need it, one key drops your whole screen into a true red light mode. Not a filter sitting on top, the actual light coming off the display.
+Cindershift shifts the color and brightness of your screen through the day so your eyes aren't getting hit with blue light late at night. You pick how warm and how dim you want it at different points in the day, and it handles the rest in the background. When you really need it, one key drops your whole screen into a true red light mode. Not a filter sitting on top, the actual light coming off the display.
 
-It stays out of your way. Small, quiet, and you can bind everything to whatever keys you want, even extra mouse buttons (I am a slut for mouse buttons)
+It stays out of your way. Small, quiet, and you can bind everything to whatever keys you want.
 
 ## What it does
 
-- Shifts warmth and brightness automatically through the day, based on where you are
+- Shifts warmth and brightness automatically through the day on a built-in schedule (location-aware scheduling is on the way)
 - A true red light mode you trigger whenever you need it, not a red tint layered over the screen
 - Brightness you can drop lower than your monitor normally allows, which also helps with the flicker some screens get at low brightness
-- Bind any action to any key, or to the extra buttons on your mouse
+- Bind any action to any key combo you want
 - Lives in the tray and stays quiet until you want it
 
 ## About the red light mode

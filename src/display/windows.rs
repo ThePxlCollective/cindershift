@@ -56,12 +56,22 @@ extern "system" {
 
 #[link(name = "user32")]
 extern "system" {
-    fn EnumDisplayDevicesW(device: *const u16, index: u32, info: *mut DisplayDevice, flags: u32) -> i32;
+    fn EnumDisplayDevicesW(
+        device: *const u16,
+        index: u32,
+        info: *mut DisplayDevice,
+        flags: u32,
+    ) -> i32;
 }
 
 #[link(name = "gdi32")]
 extern "system" {
-    fn CreateDCW(driver: *const u16, device: *const u16, port: *const u16, mode: *const c_void) -> Handle;
+    fn CreateDCW(
+        driver: *const u16,
+        device: *const u16,
+        port: *const u16,
+        mode: *const c_void,
+    ) -> Handle;
     fn DeleteDC(context: Handle) -> i32;
     fn SetDeviceGammaRamp(context: Handle, ramp: *const u16) -> i32;
 }
@@ -159,7 +169,6 @@ impl WindowsDisplay {
             _ => false,
         }
     }
-
 }
 
 impl Display for WindowsDisplay {

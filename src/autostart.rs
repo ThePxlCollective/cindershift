@@ -15,6 +15,11 @@ pub fn enable() -> bool {
 }
 
 #[cfg(not(target_os = "windows"))]
+pub fn enable_path(_path: &str) -> bool {
+    false
+}
+
+#[cfg(not(target_os = "windows"))]
 pub fn disable() -> bool {
     false
 }
@@ -41,9 +46,24 @@ mod windows {
 
     #[link(name = "advapi32")]
     extern "system" {
-        fn RegSetKeyValueW(key: Handle, subkey: *const u16, value: *const u16, kind: u32, data: *const c_void, bytes: u32) -> Status;
+        fn RegSetKeyValueW(
+            key: Handle,
+            subkey: *const u16,
+            value: *const u16,
+            kind: u32,
+            data: *const c_void,
+            bytes: u32,
+        ) -> Status;
         fn RegDeleteKeyValueW(key: Handle, subkey: *const u16, value: *const u16) -> Status;
-        fn RegGetValueW(key: Handle, subkey: *const u16, value: *const u16, flags: u32, kind: *mut u32, data: *mut c_void, bytes: *mut u32) -> Status;
+        fn RegGetValueW(
+            key: Handle,
+            subkey: *const u16,
+            value: *const u16,
+            flags: u32,
+            kind: *mut u32,
+            data: *mut c_void,
+            bytes: *mut u32,
+        ) -> Status;
     }
 
     /// Add Cindershift to the login startup list, pointing at the current binary.

@@ -1,0 +1,127 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  # Windows: full build + test (the only platform with runtime-verified features)
+  windows:
+    name: Windows (stable)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: windows-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: windows-cargo-
+
+      - name: Check formatting
+        run: cargo fmt --check
+
+      - name: Clippy (deny warnings)
+        run: cargo clippy -- -D warnings
+
+      - name: Run tests
+        run: cargo test --workspace
+        # Note: red_flip and other #[ignore] display tests are excluded from CI.
+        # Run them manually: cargo test red_flip -- --ignored --nocapture
+
+      - name: Build release
+        run: cargo build --release --workspace
+
+      - name: Report binary size
+        run: |
+          $size = (Get-Item "target\release\cindershift.exe").Length / 1MB
+          Write-Host "Binary size: $([math]::Round($size, 2)) MB"
+          if ($size -gt 10) {
+            Write-Host "::warning::Binary exceeds 10 MB budget"
+          }
+        shell: pwsh
+
+  # macOS: compile-check only (runtime features not implemented)
+  # This job verifies the cross-platform stubs compile correctly.
+  macos:
+    name: macOS (stable, compile-check)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: macos-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: macos-cargo-
+
+      - name: Check formatting
+        run: cargo fmt --check
+
+      - name: Clippy (deny warnings)
+        run: cargo clippy -- -D warnings
+
+      - name: Run tests (pure Rust only; display stubs do nothing)
+        run: cargo test --workspace
+
+      - name: Build release
+        run: cargo build --release --workspace
+
+  # Linux: compile-check only (runtime features not implemented)
+  # This job verifies the cross-platform stubs compile correctly.
+  linux:
+    name: Linux (stable, compile-check)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: linux-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: linux-cargo-
+
+      - name: Check formatting
+        run: cargo fmt --check
+
+      - name: Clippy (deny warnings)
+        run: cargo clippy -- -D warnings
+
+      - name: Run tests (pure Rust only; display stubs do nothing)
+        run: cargo test --workspace
+
+      - name: Build release
+        run: cargo build --release --workspace

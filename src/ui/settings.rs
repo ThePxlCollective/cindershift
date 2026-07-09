@@ -8,37 +8,39 @@
 //!
 //! The mode toggle picks between "Day cycle" (the screen follows the day curve and
 //! the sliders are locked) and "Constant" (hold one warmth and brightness). The
+
+#![allow(clippy::upper_case_acronyms)]
 //! red-mode swatches turn a red mode on in the running app with a click.
 
 use crate::config::Config;
 use crate::hotkeys::{Action, Bindings, KeyCombo};
-use crate::schedule::{Curve, ScreenTarget, target_at};
+use crate::schedule::{target_at, Curve, ScreenTarget};
 use std::ffi::c_void;
 use std::mem;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 type Handle = *mut c_void;
-type HWND   = Handle;
-type HMENU  = Handle;
-type HINS   = Handle;
+type HWND = Handle;
+type HMENU = Handle;
+type HINS = Handle;
 type WPARAM = usize;
 type LPARAM = isize;
 type LRESULT = isize;
-type BOOL   = i32;
+type BOOL = i32;
 
 // Window messages.
-const WM_CREATE:      u32 = 0x0001;
-const WM_DESTROY:     u32 = 0x0002;
-const WM_PAINT:       u32 = 0x000F;
-const WM_CLOSE:       u32 = 0x0010;
-const WM_ERASEBKGND:  u32 = 0x0014;
-const WM_MOUSEMOVE:   u32 = 0x0200;
+const WM_CREATE: u32 = 0x0001;
+const WM_DESTROY: u32 = 0x0002;
+const WM_PAINT: u32 = 0x000F;
+const WM_CLOSE: u32 = 0x0010;
+const WM_ERASEBKGND: u32 = 0x0014;
+const WM_MOUSEMOVE: u32 = 0x0200;
 const WM_LBUTTONDOWN: u32 = 0x0201;
-const WM_LBUTTONUP:   u32 = 0x0202;
+const WM_LBUTTONUP: u32 = 0x0202;
 const WM_NCLBUTTONDOWN: u32 = 0x00A1;
-const WM_KEYDOWN:     u32 = 0x0100;
-const WM_TIMER:       u32 = 0x0113;
-const SYNC_TIMER: usize = 1;   // polls the runtime so the card follows the hotkeys
+const WM_KEYDOWN: u32 = 0x0100;
+const WM_TIMER: u32 = 0x0113;
+const SYNC_TIMER: usize = 1; // polls the runtime so the card follows the hotkeys
 
 // Virtual-key codes used while capturing a binding.
 const VK_SHIFT: i32 = 0x10;
@@ -49,29 +51,29 @@ const VK_LWIN: u32 = 0x5B;
 const VK_RWIN: u32 = 0x5C;
 
 // Window styles.
-const WS_POPUP:   u32 = 0x8000_0000;
+const WS_POPUP: u32 = 0x8000_0000;
 const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
 const CS_DROPSHADOW: u32 = 0x0002_0000;
 
 // GDI odds and ends.
-const NULL_PEN:   i32 = 8;
+const NULL_PEN: i32 = 8;
 const NULL_BRUSH: i32 = 5;
 const TRANSPARENT: i32 = 1;
-const SRCCOPY:    u32 = 0x00CC_0020;
+const SRCCOPY: u32 = 0x00CC_0020;
 const CLEARTYPE_QUALITY: u32 = 5;
-const DEFAULT_CHARSET:   u32 = 1;
+const DEFAULT_CHARSET: u32 = 1;
 const GRADIENT_FILL_RECT_V: u32 = 1;
 const SW_SHOW: i32 = 5;
 const HTCAPTION: usize = 2;
 
 // DrawText flags.
-const DT_LEFT:   u32 = 0x0000;
+const DT_LEFT: u32 = 0x0000;
 const DT_CENTER: u32 = 0x0001;
-const DT_RIGHT:  u32 = 0x0002;
+const DT_RIGHT: u32 = 0x0002;
 const DT_VCENTER: u32 = 0x0004;
 const DT_SINGLELINE: u32 = 0x0020;
-const LEFT:   u32 = DT_LEFT | DT_VCENTER | DT_SINGLELINE;
-const RIGHT:  u32 = DT_RIGHT | DT_VCENTER | DT_SINGLELINE;
+const LEFT: u32 = DT_LEFT | DT_VCENTER | DT_SINGLELINE;
+const RIGHT: u32 = DT_RIGHT | DT_VCENTER | DT_SINGLELINE;
 const CENTER: u32 = DT_CENTER | DT_VCENTER | DT_SINGLELINE;
 
 const GWLP_USERDATA: i32 = -21;
@@ -85,23 +87,28 @@ static CLASS_REGISTERED: AtomicBool = AtomicBool::new(false);
 const fn rgb(r: u8, g: u8, b: u8) -> u32 {
     (b as u32) << 16 | (g as u32) << 8 | r as u32
 }
-const BG_TOP:     (u8, u8, u8) = (20, 22, 30);   // cool night sky
-const BG_BOTTOM:  (u8, u8, u8) = (52, 30, 17);   // warm ember at the base
-const SURFACE:    u32 = rgb(52, 44, 38);         // raised warm-dark panels
-const SURFACE_HI: u32 = rgb(74, 62, 52);         // hover
-const TEXT:       u32 = rgb(240, 231, 217);      // warm cream
-const TEXT_MUTED: u32 = rgb(150, 138, 124);      // secondary
-const EMBER:      u32 = rgb(230, 126, 58);       // primary amber accent
-const EMBER_HI:   u32 = rgb(255, 160, 84);       // brighter amber (knobs/hover)
-const INK:        u32 = rgb(28, 20, 14);         // dark text on amber
-const TRACK:      u32 = rgb(58, 50, 44);         // slider groove
-const TRACK_FILL_OFF: u32 = rgb(96, 82, 68);     // filled groove when locked
-const KNOB_OFF:   u32 = rgb(120, 110, 100);      // knob when locked
-const RING_IDLE:  u32 = rgb(74, 64, 56);         // swatch ring, inactive
+const BG_TOP: (u8, u8, u8) = (20, 22, 30); // cool night sky
+const BG_BOTTOM: (u8, u8, u8) = (52, 30, 17); // warm ember at the base
+const SURFACE: u32 = rgb(52, 44, 38); // raised warm-dark panels
+const SURFACE_HI: u32 = rgb(74, 62, 52); // hover
+const TEXT: u32 = rgb(240, 231, 217); // warm cream
+const TEXT_MUTED: u32 = rgb(150, 138, 124); // secondary
+const EMBER: u32 = rgb(230, 126, 58); // primary amber accent
+const EMBER_HI: u32 = rgb(255, 160, 84); // brighter amber (knobs/hover)
+const INK: u32 = rgb(28, 20, 14); // dark text on amber
+const TRACK: u32 = rgb(58, 50, 44); // slider groove
+const TRACK_FILL_OFF: u32 = rgb(96, 82, 68); // filled groove when locked
+const KNOB_OFF: u32 = rgb(120, 110, 100); // knob when locked
+const RING_IDLE: u32 = rgb(74, 64, 56); // swatch ring, inactive
 
 // The red-mode swatches, in RedMode-index order (0 off, 1 mono, 2 pure, 3 amber).
 const SWATCH_LABELS: [&str; 4] = ["Off", "Red", "Pure", "Amber"];
-const SWATCH_COLORS: [u32; 4] = [rgb(120, 120, 120), rgb(200, 60, 55), rgb(235, 32, 32), rgb(255, 150, 40)];
+const SWATCH_COLORS: [u32; 4] = [
+    rgb(120, 120, 120),
+    rgb(200, 60, 55),
+    rgb(235, 32, 32),
+    rgb(255, 150, 40),
+];
 
 // Slider ranges.
 const WARMTH_MIN: i32 = 1000;
@@ -131,8 +138,8 @@ const HIT_CANCEL: u8 = 8;
 const HIT_GEAR: u8 = 9;
 const HIT_BACK: u8 = 20;
 const HIT_SWATCH0: u8 = 30; // + index (0..3)
-const HIT_BIND0: u8 = 40;   // + index (0..4), the combo cell
-const HIT_CLEAR0: u8 = 50;  // + index (0..4), the clear x
+const HIT_BIND0: u8 = 40; // + index (0..4), the combo cell
+const HIT_CLEAR0: u8 = 50; // + index (0..4), the clear x
 
 // Bindings page geometry.
 const BIND_TOP: i32 = 68;
@@ -147,13 +154,13 @@ struct State {
     warmth: i32,
     bright: i32,
     active_mode: usize,
-    drag: u8,     // HIT_WARMTH / HIT_BRIGHT while dragging, else HIT_NONE
+    drag: u8, // HIT_WARMTH / HIT_BRIGHT while dragging, else HIT_NONE
     hovered: u8,
-    page: u8,               // PAGE_MAIN or PAGE_BINDINGS
-    bindings: Bindings,     // working copy, saved as it changes
+    page: u8,                 // PAGE_MAIN or PAGE_BINDINGS
+    bindings: Bindings,       // working copy, saved as it changes
     capturing: Option<usize>, // index into Action::all() waiting for a key press
-    last_bright: i32,       // last brightness seen from the runtime (to spot hotkey changes)
-    last_warmth: i32,       // last warmth seen from the runtime
+    last_bright: i32,         // last brightness seen from the runtime (to spot hotkey changes)
+    last_warmth: i32,         // last warmth seen from the runtime
     f_title: Handle,
     f_label: Handle,
     f_value: Handle,
@@ -164,24 +171,44 @@ struct State {
 
 #[repr(C)]
 struct WndClassExW {
-    cb_size: u32, style: u32,
+    cb_size: u32,
+    style: u32,
     lpfn_wnd_proc: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT,
-    cb_cls_extra: i32, cb_wnd_extra: i32,
+    cb_cls_extra: i32,
+    cb_wnd_extra: i32,
     h_instance: HINS,
-    h_icon: Handle, h_cursor: Handle, hbr_background: Handle,
-    lpsz_menu_name: *const u16, lpsz_class_name: *const u16, h_icon_sm: Handle,
+    h_icon: Handle,
+    h_cursor: Handle,
+    hbr_background: Handle,
+    lpsz_menu_name: *const u16,
+    lpsz_class_name: *const u16,
+    h_icon_sm: Handle,
 }
 
 #[repr(C)]
 struct CreateStructW {
-    lp_create_params: *mut c_void, h_instance: HINS, h_menu: Handle,
-    hwnd_parent: HWND, cy: i32, cx: i32, y: i32, x: i32,
-    style: i32, lpsz_name: *const u16, lpsz_class: *const u16, dw_ex_style: u32,
+    lp_create_params: *mut c_void,
+    h_instance: HINS,
+    h_menu: Handle,
+    hwnd_parent: HWND,
+    cy: i32,
+    cx: i32,
+    y: i32,
+    x: i32,
+    style: i32,
+    lpsz_name: *const u16,
+    lpsz_class: *const u16,
+    dw_ex_style: u32,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Rect { left: i32, top: i32, right: i32, bottom: i32 }
+struct Rect {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
 
 impl Rect {
     fn contains(&self, x: i32, y: i32) -> bool {
@@ -189,43 +216,90 @@ impl Rect {
     }
 }
 
-fn rect(l: i32, t: i32, r: i32, b: i32) -> Rect { Rect { left: l, top: t, right: r, bottom: b } }
+fn rect(l: i32, t: i32, r: i32, b: i32) -> Rect {
+    Rect {
+        left: l,
+        top: t,
+        right: r,
+        bottom: b,
+    }
+}
 
 #[repr(C)]
-struct MonitorInfo { cb_size: u32, rc_monitor: Rect, rc_work: Rect, dw_flags: u32 }
+struct MonitorInfo {
+    cb_size: u32,
+    rc_monitor: Rect,
+    rc_work: Rect,
+    dw_flags: u32,
+}
 
 #[repr(C)]
 struct Msg {
-    hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM,
-    time: u32, x: i32, y: i32, private: u32,
+    hwnd: HWND,
+    message: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    time: u32,
+    x: i32,
+    y: i32,
+    private: u32,
 }
 
 #[repr(C)]
 struct SystemTime {
-    year: u16, month: u16, dow: u16, day: u16,
-    hour: u16, min: u16, sec: u16, ms: u16,
+    year: u16,
+    month: u16,
+    dow: u16,
+    day: u16,
+    hour: u16,
+    min: u16,
+    sec: u16,
+    ms: u16,
 }
 
 #[repr(C)]
 struct PaintStruct {
-    hdc: Handle, erase: BOOL, rc: Rect,
-    restore: BOOL, inc_update: BOOL, reserved: [u8; 32],
+    hdc: Handle,
+    erase: BOOL,
+    rc: Rect,
+    restore: BOOL,
+    inc_update: BOOL,
+    reserved: [u8; 32],
 }
 
 #[repr(C)]
-struct TriVertex { x: i32, y: i32, red: u16, green: u16, blue: u16, alpha: u16 }
+struct TriVertex {
+    x: i32,
+    y: i32,
+    red: u16,
+    green: u16,
+    blue: u16,
+    alpha: u16,
+}
 
 #[repr(C)]
-struct GradientRect { upper_left: u32, lower_right: u32 }
+struct GradientRect {
+    upper_left: u32,
+    lower_right: u32,
+}
 
 #[link(name = "user32")]
 #[allow(clashing_extern_declarations)]
 extern "system" {
     fn RegisterClassExW(wc: *const WndClassExW) -> u16;
     fn CreateWindowExW(
-        ex: u32, class: *const u16, name: *const u16, style: u32,
-        x: i32, y: i32, w: i32, h: i32,
-        parent: HWND, menu: HMENU, inst: HINS, param: *mut c_void,
+        ex: u32,
+        class: *const u16,
+        name: *const u16,
+        style: u32,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        parent: HWND,
+        menu: HMENU,
+        inst: HINS,
+        param: *mut c_void,
     ) -> HWND;
     fn ShowWindow(hwnd: HWND, cmd: i32) -> BOOL;
     fn SetForegroundWindow(hwnd: HWND) -> BOOL;
@@ -260,9 +334,20 @@ extern "system" {
     fn CreateSolidBrush(color: u32) -> Handle;
     fn CreatePen(style: i32, width: i32, color: u32) -> Handle;
     fn CreateFontW(
-        h: i32, w: i32, esc: i32, orient: i32, weight: i32,
-        italic: u32, underline: u32, strike: u32, charset: u32,
-        out_prec: u32, clip_prec: u32, quality: u32, pitch: u32, face: *const u16,
+        h: i32,
+        w: i32,
+        esc: i32,
+        orient: i32,
+        weight: i32,
+        italic: u32,
+        underline: u32,
+        strike: u32,
+        charset: u32,
+        out_prec: u32,
+        clip_prec: u32,
+        quality: u32,
+        pitch: u32,
+        face: *const u16,
     ) -> Handle;
     fn RoundRect(dc: Handle, l: i32, t: i32, r: i32, b: i32, ew: i32, eh: i32) -> BOOL;
     fn Ellipse(dc: Handle, l: i32, t: i32, r: i32, b: i32) -> BOOL;
@@ -270,7 +355,17 @@ extern "system" {
     fn DeleteObject(obj: Handle) -> BOOL;
     fn CreateCompatibleDC(dc: Handle) -> Handle;
     fn CreateCompatibleBitmap(dc: Handle, w: i32, h: i32) -> Handle;
-    fn BitBlt(dst: Handle, x: i32, y: i32, w: i32, h: i32, src: Handle, sx: i32, sy: i32, rop: u32) -> BOOL;
+    fn BitBlt(
+        dst: Handle,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        src: Handle,
+        sx: i32,
+        sy: i32,
+        rop: u32,
+    ) -> BOOL;
     fn DeleteDC(dc: Handle) -> BOOL;
     fn SetBkMode(dc: Handle, mode: i32) -> i32;
     fn SetTextColor(dc: Handle, color: u32) -> u32;
@@ -287,7 +382,14 @@ extern "system" {
 
 #[link(name = "msimg32")]
 extern "system" {
-    fn GradientFill(dc: Handle, vertex: *const TriVertex, n_vertex: u32, mesh: *const c_void, n_mesh: u32, mode: u32) -> BOOL;
+    fn GradientFill(
+        dc: Handle,
+        vertex: *const TriVertex,
+        n_vertex: u32,
+        mesh: *const c_void,
+        n_mesh: u32,
+        mode: u32,
+    ) -> BOOL;
 }
 
 #[link(name = "kernel32")]
@@ -306,7 +408,7 @@ pub fn open() {
     let day_cycle = (config.warmth.points().len() > 1) as i32;
 
     unsafe {
-        let inst  = GetModuleHandleW(std::ptr::null());
+        let inst = GetModuleHandleW(std::ptr::null());
         let class = wide("CinderSettings");
 
         if !CLASS_REGISTERED.swap(true, Ordering::SeqCst) {
@@ -314,7 +416,8 @@ pub fn open() {
                 cb_size: mem::size_of::<WndClassExW>() as u32,
                 style: CS_DROPSHADOW,
                 lpfn_wnd_proc: wnd_proc,
-                cb_cls_extra: 0, cb_wnd_extra: 0,
+                cb_cls_extra: 0,
+                cb_wnd_extra: 0,
                 h_instance: inst,
                 h_icon: std::ptr::null_mut(),
                 // A real arrow, so the client area never falls back to the busy cursor.
@@ -329,10 +432,17 @@ pub fn open() {
         // Pass the opening values through lpParam; WM_CREATE reads and frees them.
         let init = Box::into_raw(Box::new([warmth, bright, day_cycle]));
         let hwnd = CreateWindowExW(
-            WS_EX_TOOLWINDOW, class.as_ptr(),
+            WS_EX_TOOLWINDOW,
+            class.as_ptr(),
             wide("Cindershift").as_ptr(),
-            WS_POPUP, i32::MIN, i32::MIN, W, H,
-            std::ptr::null_mut(), std::ptr::null_mut(), inst,
+            WS_POPUP,
+            i32::MIN,
+            i32::MIN,
+            W,
+            H,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            inst,
             init as *mut c_void,
         );
         drop(Box::from_raw(init));
@@ -345,8 +455,8 @@ pub fn open() {
         let mut mi: MonitorInfo = mem::zeroed();
         mi.cb_size = mem::size_of::<MonitorInfo>() as u32;
         GetMonitorInfoW(monitor, &mut mi);
-        let cx = (mi.rc_work.left + mi.rc_work.right  - W) / 2;
-        let cy = (mi.rc_work.top  + mi.rc_work.bottom - H) / 2;
+        let cx = (mi.rc_work.left + mi.rc_work.right - W) / 2;
+        let cy = (mi.rc_work.top + mi.rc_work.bottom - H) / 2;
         SetWindowPos(hwnd, std::ptr::null_mut(), cx, cy, 0, 0, 0x0001 | 0x0004);
 
         ShowWindow(hwnd, SW_SHOW);
@@ -363,28 +473,63 @@ pub fn open() {
 
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
-        WM_CREATE      => on_create(hwnd, lp),
-        WM_ERASEBKGND  => 1, // handled: WM_PAINT fills every pixel of the card
-        WM_PAINT       => { on_paint(hwnd); 0 }
-        WM_LBUTTONDOWN => { on_lbutton_down(hwnd, lp); 0 }
-        WM_MOUSEMOVE   => { on_mouse_move(hwnd, lp); 0 }
-        WM_LBUTTONUP   => { on_lbutton_up(hwnd); 0 }
-        WM_KEYDOWN     => { on_key_down(hwnd, wp as u32); 0 }
-        WM_TIMER       => { on_timer(hwnd); 0 }
-        WM_CLOSE       => { DestroyWindow(hwnd); 0 }
-        WM_DESTROY     => on_destroy(hwnd),
-        _              => DefWindowProcW(hwnd, msg, wp, lp),
+        WM_CREATE => on_create(hwnd, lp),
+        WM_ERASEBKGND => 1, // handled: WM_PAINT fills every pixel of the card
+        WM_PAINT => {
+            on_paint(hwnd);
+            0
+        }
+        WM_LBUTTONDOWN => {
+            on_lbutton_down(hwnd, lp);
+            0
+        }
+        WM_MOUSEMOVE => {
+            on_mouse_move(hwnd, lp);
+            0
+        }
+        WM_LBUTTONUP => {
+            on_lbutton_up(hwnd);
+            0
+        }
+        WM_KEYDOWN => {
+            on_key_down(hwnd, wp as u32);
+            0
+        }
+        WM_TIMER => {
+            on_timer(hwnd);
+            0
+        }
+        WM_CLOSE => {
+            DestroyWindow(hwnd);
+            0
+        }
+        WM_DESTROY => on_destroy(hwnd),
+        _ => DefWindowProcW(hwnd, msg, wp, lp),
     }
 }
 
 unsafe fn on_create(hwnd: HWND, lp: LPARAM) -> LRESULT {
-    let cs   = &*(lp as *const CreateStructW);
+    let cs = &*(lp as *const CreateStructW);
     let init = &*(cs.lp_create_params as *const [i32; 3]);
 
-    let mkfont = |h: i32, weight: i32| CreateFontW(
-        h, 0, 0, 0, weight, 0, 0, 0,
-        DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, wide("Segoe UI").as_ptr(),
-    );
+    let mkfont = |h: i32, weight: i32| {
+        CreateFontW(
+            h,
+            0,
+            0,
+            0,
+            weight,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET,
+            0,
+            0,
+            CLEARTYPE_QUALITY,
+            0,
+            wide("Segoe UI").as_ptr(),
+        )
+    };
 
     // Restore-on-cancel is the value on screen right now (the day curve or the held
     // constant), which is not the same as the Constant slider seed in Day cycle.
@@ -442,42 +587,99 @@ unsafe fn on_destroy(hwnd: HWND) -> LRESULT {
 }
 
 // ── Layout ───────────────────────────────────────────────────────────────────
-fn r_close()  -> Rect { rect(W - 42, 14, W - 16, 40) }
-fn r_gear()   -> Rect { rect(W - 80, 12, W - 52, 42) }
-fn r_back()   -> Rect { rect(16, 12, 48, 42) }
-fn r_seg_day()   -> Rect { rect(24, 62, 220, 96) }
-fn r_seg_const() -> Rect { rect(220, 62, 416, 96) }
-fn r_warmth_row() -> Rect { rect(24, WARMTH_CY - 18, 416, WARMTH_CY + 18) }
-fn r_bright_row() -> Rect { rect(24, BRIGHT_CY - 18, 416, BRIGHT_CY + 18) }
-fn r_swatch(i: i32) -> Rect { let cx = 24 + 98 * i + 49; rect(cx - 20, 296, cx + 20, 336) }
-fn r_save()   -> Rect { rect(196, 366, 300, 398) }
-fn r_cancel() -> Rect { rect(312, 366, 416, 398) }
-fn r_header() -> Rect { rect(0, 0, W, 52) }
-fn r_bind_combo(i: i32) -> Rect { let top = BIND_TOP + i * BIND_ROW_H; rect(176, top, 388, top + 40) }
-fn r_bind_clear(i: i32) -> Rect { let top = BIND_TOP + i * BIND_ROW_H; rect(392, top + 8, 416, top + 32) }
+fn r_close() -> Rect {
+    rect(W - 42, 14, W - 16, 40)
+}
+fn r_gear() -> Rect {
+    rect(W - 80, 12, W - 52, 42)
+}
+fn r_back() -> Rect {
+    rect(16, 12, 48, 42)
+}
+fn r_seg_day() -> Rect {
+    rect(24, 62, 220, 96)
+}
+fn r_seg_const() -> Rect {
+    rect(220, 62, 416, 96)
+}
+fn r_warmth_row() -> Rect {
+    rect(24, WARMTH_CY - 18, 416, WARMTH_CY + 18)
+}
+fn r_bright_row() -> Rect {
+    rect(24, BRIGHT_CY - 18, 416, BRIGHT_CY + 18)
+}
+fn r_swatch(i: i32) -> Rect {
+    let cx = 24 + 98 * i + 49;
+    rect(cx - 20, 296, cx + 20, 336)
+}
+fn r_save() -> Rect {
+    rect(196, 366, 300, 398)
+}
+fn r_cancel() -> Rect {
+    rect(312, 366, 416, 398)
+}
+fn r_header() -> Rect {
+    rect(0, 0, W, 52)
+}
+fn r_bind_combo(i: i32) -> Rect {
+    let top = BIND_TOP + i * BIND_ROW_H;
+    rect(176, top, 388, top + 40)
+}
+fn r_bind_clear(i: i32) -> Rect {
+    let top = BIND_TOP + i * BIND_ROW_H;
+    rect(392, top + 8, 416, top + 32)
+}
 
 fn hit_test(x: i32, y: i32, day_cycle: bool) -> u8 {
-    if r_close().contains(x, y) { return HIT_CLOSE; }
-    if r_gear().contains(x, y) { return HIT_GEAR; }
-    for i in 0..4 {
-        if r_swatch(i).contains(x, y) { return HIT_SWATCH0 + i as u8; }
+    if r_close().contains(x, y) {
+        return HIT_CLOSE;
     }
-    if r_seg_day().contains(x, y) { return HIT_SEG_DAY; }
-    if r_seg_const().contains(x, y) { return HIT_SEG_CONST; }
-    if r_save().contains(x, y) { return HIT_SAVE; }
-    if r_cancel().contains(x, y) { return HIT_CANCEL; }
-    if !day_cycle && r_warmth_row().contains(x, y) { return HIT_WARMTH; }
-    if !day_cycle && r_bright_row().contains(x, y) { return HIT_BRIGHT; }
-    if r_header().contains(x, y) { return HIT_HEADER; }
+    if r_gear().contains(x, y) {
+        return HIT_GEAR;
+    }
+    for i in 0..4 {
+        if r_swatch(i).contains(x, y) {
+            return HIT_SWATCH0 + i as u8;
+        }
+    }
+    if r_seg_day().contains(x, y) {
+        return HIT_SEG_DAY;
+    }
+    if r_seg_const().contains(x, y) {
+        return HIT_SEG_CONST;
+    }
+    if r_save().contains(x, y) {
+        return HIT_SAVE;
+    }
+    if r_cancel().contains(x, y) {
+        return HIT_CANCEL;
+    }
+    if !day_cycle && r_warmth_row().contains(x, y) {
+        return HIT_WARMTH;
+    }
+    if !day_cycle && r_bright_row().contains(x, y) {
+        return HIT_BRIGHT;
+    }
+    if r_header().contains(x, y) {
+        return HIT_HEADER;
+    }
     HIT_NONE
 }
 
 fn hit_test_bindings(x: i32, y: i32) -> u8 {
-    if r_close().contains(x, y) { return HIT_CLOSE; }
-    if r_back().contains(x, y) { return HIT_BACK; }
+    if r_close().contains(x, y) {
+        return HIT_CLOSE;
+    }
+    if r_back().contains(x, y) {
+        return HIT_BACK;
+    }
     for i in 0..5 {
-        if r_bind_clear(i).contains(x, y) { return HIT_CLEAR0 + i as u8; }
-        if r_bind_combo(i).contains(x, y) { return HIT_BIND0 + i as u8; }
+        if r_bind_clear(i).contains(x, y) {
+            return HIT_CLEAR0 + i as u8;
+        }
+        if r_bind_combo(i).contains(x, y) {
+            return HIT_BIND0 + i as u8;
+        }
     }
     HIT_NONE
 }
@@ -496,7 +698,9 @@ fn value_from_x(x: i32, min: i32, max: i32) -> i32 {
 unsafe fn on_lbutton_down(hwnd: HWND, lp: LPARAM) {
     let (x, y) = lparam_xy(lp);
     let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut State;
-    if ptr.is_null() { return; }
+    if ptr.is_null() {
+        return;
+    }
     let state = &mut *ptr;
 
     if state.page == PAGE_BINDINGS {
@@ -505,7 +709,9 @@ unsafe fn on_lbutton_down(hwnd: HWND, lp: LPARAM) {
     }
 
     match hit_test(x, y, state.day_cycle) {
-        HIT_CLOSE => { DestroyWindow(hwnd); }
+        HIT_CLOSE => {
+            DestroyWindow(hwnd);
+        }
         HIT_GEAR => {
             // Open the bindings panel and drop the global hotkeys so every combo
             // reaches this window for capture.
@@ -553,8 +759,10 @@ unsafe fn on_lbutton_down(hwnd: HWND, lp: LPARAM) {
             save(state);
             DestroyWindow(hwnd);
         }
-        HIT_CANCEL => { DestroyWindow(hwnd); }
-        h if h >= HIT_SWATCH0 && h < HIT_SWATCH0 + 4 => {
+        HIT_CANCEL => {
+            DestroyWindow(hwnd);
+        }
+        h if (HIT_SWATCH0..HIT_SWATCH0 + 4).contains(&h) => {
             let index = (h - HIT_SWATCH0) as usize;
             state.active_mode = index;
             crate::runtime::request_red_mode(index);
@@ -567,21 +775,23 @@ unsafe fn on_lbutton_down(hwnd: HWND, lp: LPARAM) {
 /// A click while the bindings panel is showing.
 unsafe fn on_bindings_click(hwnd: HWND, state: &mut State, x: i32, y: i32) {
     match hit_test_bindings(x, y) {
-        HIT_CLOSE => { DestroyWindow(hwnd); }
+        HIT_CLOSE => {
+            DestroyWindow(hwnd);
+        }
         HIT_BACK => {
             state.page = PAGE_MAIN;
             state.capturing = None;
             crate::runtime::request_rebind();
             repaint(hwnd);
         }
-        h if h >= HIT_CLEAR0 && h < HIT_CLEAR0 + 5 => {
+        h if (HIT_CLEAR0..HIT_CLEAR0 + 5).contains(&h) => {
             let action = Action::all()[(h - HIT_CLEAR0) as usize];
             state.bindings.clear(action);
             save_bindings(state);
             state.capturing = None;
             repaint(hwnd);
         }
-        h if h >= HIT_BIND0 && h < HIT_BIND0 + 5 => {
+        h if (HIT_BIND0..HIT_BIND0 + 5).contains(&h) => {
             // Arm capture for this action; the next key press becomes its combo.
             state.capturing = Some((h - HIT_BIND0) as usize);
             repaint(hwnd);
@@ -593,9 +803,13 @@ unsafe fn on_bindings_click(hwnd: HWND, state: &mut State, x: i32, y: i32) {
 /// A key press while a binding cell is armed becomes that action's new combo.
 unsafe fn on_key_down(hwnd: HWND, vk: u32) {
     let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut State;
-    if ptr.is_null() { return; }
+    if ptr.is_null() {
+        return;
+    }
     let state = &mut *ptr;
-    let Some(index) = state.capturing else { return; };
+    let Some(index) = state.capturing else {
+        return;
+    };
 
     if vk == VK_ESCAPE {
         state.capturing = None;
@@ -603,8 +817,12 @@ unsafe fn on_key_down(hwnd: HWND, vk: u32) {
         return;
     }
     // Wait for a real key; a lone modifier is not a binding on its own.
-    if vk == VK_CONTROL as u32 || vk == VK_MENU as u32 || vk == VK_SHIFT as u32
-        || vk == VK_LWIN || vk == VK_RWIN {
+    if vk == VK_CONTROL as u32
+        || vk == VK_MENU as u32
+        || vk == VK_SHIFT as u32
+        || vk == VK_LWIN
+        || vk == VK_RWIN
+    {
         return;
     }
 
@@ -636,7 +854,9 @@ unsafe fn on_timer(hwnd: HWND) {
         return;
     }
     let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut State;
-    if ptr.is_null() { return; }
+    if ptr.is_null() {
+        return;
+    }
     let state = &mut *ptr;
 
     let mut changed = false;
@@ -675,7 +895,9 @@ unsafe fn on_timer(hwnd: HWND) {
 unsafe fn on_mouse_move(hwnd: HWND, lp: LPARAM) {
     let (x, y) = lparam_xy(lp);
     let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut State;
-    if ptr.is_null() { return; }
+    if ptr.is_null() {
+        return;
+    }
     let state = &mut *ptr;
 
     if state.drag == HIT_WARMTH {
@@ -701,7 +923,9 @@ unsafe fn on_mouse_move(hwnd: HWND, lp: LPARAM) {
 
 unsafe fn on_lbutton_up(hwnd: HWND) {
     let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut State;
-    if ptr.is_null() { return; }
+    if ptr.is_null() {
+        return;
+    }
     let state = &mut *ptr;
     if state.drag != HIT_NONE {
         state.drag = HIT_NONE;
@@ -716,10 +940,10 @@ unsafe fn save(state: &mut State) {
     config.const_bright = state.bright as f32 / 100.0;
     if state.day_cycle {
         let d = Config::default();
-        config.warmth     = d.warmth;
+        config.warmth = d.warmth;
         config.brightness = d.brightness;
     } else {
-        config.warmth     = Curve::new(vec![(0.0, state.warmth as f32)]);
+        config.warmth = Curve::new(vec![(0.0, state.warmth as f32)]);
         config.brightness = Curve::new(vec![(0.0, state.bright as f32 / 100.0)]);
     }
     config.save();
@@ -744,7 +968,9 @@ fn shown_values(state: &State) -> (i32, i32) {
 /// Push the currently shown warmth + brightness to the screen for the live preview.
 unsafe fn push_preview(hwnd: HWND) {
     let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const State;
-    if ptr.is_null() { return; }
+    if ptr.is_null() {
+        return;
+    }
     let (w, b) = shown_values(&*ptr);
     crate::display::preview(ScreenTarget {
         warmth_kelvin: w as f32,
@@ -753,11 +979,16 @@ unsafe fn push_preview(hwnd: HWND) {
 }
 
 fn repaint(hwnd: HWND) {
-    unsafe { InvalidateRect(hwnd, std::ptr::null(), 0); }
+    unsafe {
+        InvalidateRect(hwnd, std::ptr::null(), 0);
+    }
 }
 
 fn lparam_xy(lp: LPARAM) -> (i32, i32) {
-    ((lp & 0xFFFF) as i16 as i32, ((lp >> 16) & 0xFFFF) as i16 as i32)
+    (
+        (lp & 0xFFFF) as i16 as i32,
+        ((lp >> 16) & 0xFFFF) as i16 as i32,
+    )
 }
 
 // ── Painting ─────────────────────────────────────────────────────────────────
@@ -788,11 +1019,35 @@ unsafe fn draw_card(dc: Handle, state: &State) {
 
     // Background: night-sky to ember, top to bottom.
     let verts = [
-        TriVertex { x: 0, y: 0, red: (BG_TOP.0 as u16) << 8, green: (BG_TOP.1 as u16) << 8, blue: (BG_TOP.2 as u16) << 8, alpha: 0 },
-        TriVertex { x: W, y: H, red: (BG_BOTTOM.0 as u16) << 8, green: (BG_BOTTOM.1 as u16) << 8, blue: (BG_BOTTOM.2 as u16) << 8, alpha: 0 },
+        TriVertex {
+            x: 0,
+            y: 0,
+            red: (BG_TOP.0 as u16) << 8,
+            green: (BG_TOP.1 as u16) << 8,
+            blue: (BG_TOP.2 as u16) << 8,
+            alpha: 0,
+        },
+        TriVertex {
+            x: W,
+            y: H,
+            red: (BG_BOTTOM.0 as u16) << 8,
+            green: (BG_BOTTOM.1 as u16) << 8,
+            blue: (BG_BOTTOM.2 as u16) << 8,
+            alpha: 0,
+        },
     ];
-    let mesh = GradientRect { upper_left: 0, lower_right: 1 };
-    GradientFill(dc, verts.as_ptr(), 2, &mesh as *const _ as *const c_void, 1, GRADIENT_FILL_RECT_V);
+    let mesh = GradientRect {
+        upper_left: 0,
+        lower_right: 1,
+    };
+    GradientFill(
+        dc,
+        verts.as_ptr(),
+        2,
+        &mesh as *const _ as *const c_void,
+        1,
+        GRADIENT_FILL_RECT_V,
+    );
 
     // The bindings panel is a second page over the same card.
     if state.page == PAGE_BINDINGS {
@@ -802,7 +1057,14 @@ unsafe fn draw_card(dc: Handle, state: &State) {
 
     // Header: an ember dot, the wordmark, a gear, and a close ✕.
     fill_circle(dc, 32, 27, 6, EMBER, EMBER, 0);
-    text(dc, "Cindershift", &rect(46, 12, 300, 42), LEFT, TEXT, state.f_title);
+    text(
+        dc,
+        "Cindershift",
+        &rect(46, 12, 300, 42),
+        LEFT,
+        TEXT,
+        state.f_title,
+    );
     draw_gear(dc, state.hovered == HIT_GEAR);
     draw_close(dc, state.hovered == HIT_CLOSE);
 
@@ -815,36 +1077,114 @@ unsafe fn draw_card(dc: Handle, state: &State) {
     } else {
         "Constant holds this warmth and brightness all day."
     };
-    text(dc, hint, &rect(24, 102, 416, 122), LEFT, TEXT_MUTED, state.f_small);
+    text(
+        dc,
+        hint,
+        &rect(24, 102, 416, 122),
+        LEFT,
+        TEXT_MUTED,
+        state.f_small,
+    );
 
     // Sliders. Their values read muted when locked by day cycle.
     let (show_w, show_b) = shown_values(state);
     let val_color = if state.day_cycle { TEXT_MUTED } else { EMBER };
-    text(dc, "Warmth", &rect(24, WARMTH_CY - 42, 220, WARMTH_CY - 22), LEFT, TEXT, state.f_label);
-    text(dc, &format!("{} K", show_w), &rect(200, WARMTH_CY - 42, 416, WARMTH_CY - 22), RIGHT, val_color, state.f_value);
-    draw_slider(dc, WARMTH_CY, show_w, WARMTH_MIN, WARMTH_MAX, state.day_cycle);
+    text(
+        dc,
+        "Warmth",
+        &rect(24, WARMTH_CY - 42, 220, WARMTH_CY - 22),
+        LEFT,
+        TEXT,
+        state.f_label,
+    );
+    text(
+        dc,
+        &format!("{} K", show_w),
+        &rect(200, WARMTH_CY - 42, 416, WARMTH_CY - 22),
+        RIGHT,
+        val_color,
+        state.f_value,
+    );
+    draw_slider(
+        dc,
+        WARMTH_CY,
+        show_w,
+        WARMTH_MIN,
+        WARMTH_MAX,
+        state.day_cycle,
+    );
 
-    text(dc, "Brightness", &rect(24, BRIGHT_CY - 42, 220, BRIGHT_CY - 22), LEFT, TEXT, state.f_label);
-    text(dc, &format!("{}%", show_b), &rect(200, BRIGHT_CY - 42, 416, BRIGHT_CY - 22), RIGHT, val_color, state.f_value);
-    draw_slider(dc, BRIGHT_CY, show_b, BRIGHT_MIN, BRIGHT_MAX, state.day_cycle);
+    text(
+        dc,
+        "Brightness",
+        &rect(24, BRIGHT_CY - 42, 220, BRIGHT_CY - 22),
+        LEFT,
+        TEXT,
+        state.f_label,
+    );
+    text(
+        dc,
+        &format!("{}%", show_b),
+        &rect(200, BRIGHT_CY - 42, 416, BRIGHT_CY - 22),
+        RIGHT,
+        val_color,
+        state.f_value,
+    );
+    draw_slider(
+        dc,
+        BRIGHT_CY,
+        show_b,
+        BRIGHT_MIN,
+        BRIGHT_MAX,
+        state.day_cycle,
+    );
 
     // Red-mode swatches.
-    text(dc, "Red mode", &rect(24, 270, 220, 290), LEFT, TEXT, state.f_label);
+    text(
+        dc,
+        "Red mode",
+        &rect(24, 270, 220, 290),
+        LEFT,
+        TEXT,
+        state.f_label,
+    );
     for i in 0..4 {
         let rc = r_swatch(i);
         let cx = (rc.left + rc.right) / 2;
         let cy = (rc.top + rc.bottom) / 2;
         let active = state.active_mode == i as usize;
         let hover = state.hovered == HIT_SWATCH0 + i as u8;
-        let (ring, ring_w) = if active { (EMBER_HI, 3) } else if hover { (SURFACE_HI, 2) } else { (RING_IDLE, 2) };
+        let (ring, ring_w) = if active {
+            (EMBER_HI, 3)
+        } else if hover {
+            (SURFACE_HI, 2)
+        } else {
+            (RING_IDLE, 2)
+        };
         fill_circle(dc, cx, cy, 18, SWATCH_COLORS[i as usize], ring, ring_w);
         let caption = if active { TEXT } else { TEXT_MUTED };
-        text(dc, SWATCH_LABELS[i as usize], &rect(rc.left - 12, 338, rc.right + 12, 358), CENTER, caption, state.f_small);
+        text(
+            dc,
+            SWATCH_LABELS[i as usize],
+            &rect(rc.left - 12, 338, rc.right + 12, 358),
+            CENTER,
+            caption,
+            state.f_small,
+        );
     }
 
     // Buttons.
     let save = r_save();
-    solid_round(dc, &save, 9, if state.hovered == HIT_SAVE { EMBER_HI } else { EMBER });
+    solid_round(
+        dc,
+        &save,
+        9,
+        if state.hovered == HIT_SAVE {
+            EMBER_HI
+        } else {
+            EMBER
+        },
+    );
     text(dc, "Save", &save, CENTER, INK, state.f_value);
 
     let cancel = r_cancel();
@@ -858,14 +1198,37 @@ unsafe fn draw_card(dc: Handle, state: &State) {
 unsafe fn draw_segments(dc: Handle, state: &State) {
     let pill = rect(24, 62, 416, 96);
     solid_round(dc, &pill, 17, SURFACE);
-    let active = if state.day_cycle { r_seg_day() } else { r_seg_const() };
-    let inset = rect(active.left + 3, active.top + 3, active.right - 3, active.bottom - 3);
+    let active = if state.day_cycle {
+        r_seg_day()
+    } else {
+        r_seg_const()
+    };
+    let inset = rect(
+        active.left + 3,
+        active.top + 3,
+        active.right - 3,
+        active.bottom - 3,
+    );
     solid_round(dc, &inset, 14, EMBER);
 
     let day_color = if state.day_cycle { INK } else { TEXT_MUTED };
     let const_color = if state.day_cycle { TEXT_MUTED } else { INK };
-    text(dc, "Day cycle", &r_seg_day(), CENTER, day_color, state.f_value);
-    text(dc, "Constant", &r_seg_const(), CENTER, const_color, state.f_value);
+    text(
+        dc,
+        "Day cycle",
+        &r_seg_day(),
+        CENTER,
+        day_color,
+        state.f_value,
+    );
+    text(
+        dc,
+        "Constant",
+        &r_seg_const(),
+        CENTER,
+        const_color,
+        state.f_value,
+    );
 }
 
 unsafe fn draw_slider(dc: Handle, cy: i32, value: i32, min: i32, max: i32, locked: bool) {
@@ -877,7 +1240,11 @@ unsafe fn draw_slider(dc: Handle, cy: i32, value: i32, min: i32, max: i32, locke
         let fill = rect(TRACK_L, cy - 3, kx, cy + 3);
         solid_round(dc, &fill, 3, if locked { TRACK_FILL_OFF } else { EMBER });
     }
-    let (knob, ring) = if locked { (KNOB_OFF, TRACK) } else { (EMBER_HI, EMBER) };
+    let (knob, ring) = if locked {
+        (KNOB_OFF, TRACK)
+    } else {
+        (EMBER_HI, EMBER)
+    };
     fill_circle(dc, kx, cy, 10, knob, ring, 2);
 }
 
@@ -890,9 +1257,16 @@ unsafe fn draw_close(dc: Handle, hover: bool) {
 unsafe fn draw_cross(dc: Handle, rc: &Rect, inset: i32, width: i32, color: u32) {
     let pen = CreatePen(0, width, color);
     let old = SelectObject(dc, pen);
-    let (l, t, r, b) = (rc.left + inset, rc.top + inset, rc.right - inset, rc.bottom - inset);
-    MoveToEx(dc, l, t, std::ptr::null_mut()); LineTo(dc, r, b);
-    MoveToEx(dc, r, t, std::ptr::null_mut()); LineTo(dc, l, b);
+    let (l, t, r, b) = (
+        rc.left + inset,
+        rc.top + inset,
+        rc.right - inset,
+        rc.bottom - inset,
+    );
+    MoveToEx(dc, l, t, std::ptr::null_mut());
+    LineTo(dc, r, b);
+    MoveToEx(dc, r, t, std::ptr::null_mut());
+    LineTo(dc, l, b);
     SelectObject(dc, old);
     DeleteObject(pen);
 }
@@ -910,7 +1284,12 @@ unsafe fn draw_gear(dc: Handle, hover: bool) {
     for k in 0..8 {
         let a = k as f32 * std::f32::consts::PI / 4.0;
         let (s, c) = (a.sin(), a.cos());
-        MoveToEx(dc, cx + (c * 6.0) as i32, cy + (s * 6.0) as i32, std::ptr::null_mut());
+        MoveToEx(
+            dc,
+            cx + (c * 6.0) as i32,
+            cy + (s * 6.0) as i32,
+            std::ptr::null_mut(),
+        );
         LineTo(dc, cx + (c * 11.0) as i32, cy + (s * 11.0) as i32);
     }
     SelectObject(dc, old);
@@ -939,19 +1318,39 @@ unsafe fn draw_back(dc: Handle, hover: bool) {
 /// current combo (or "Click to set") and a clear button.
 unsafe fn draw_bindings(dc: Handle, state: &State) {
     draw_back(dc, state.hovered == HIT_BACK);
-    text(dc, "Bindings", &rect(52, 12, 300, 42), LEFT, TEXT, state.f_title);
+    text(
+        dc,
+        "Bindings",
+        &rect(52, 12, 300, 42),
+        LEFT,
+        TEXT,
+        state.f_title,
+    );
     draw_close(dc, state.hovered == HIT_CLOSE);
 
     for (i, action) in Action::all().into_iter().enumerate() {
         let i = i as i32;
         let top = BIND_TOP + i * BIND_ROW_H;
-        text(dc, action.label(), &rect(24, top, 176, top + 40), LEFT, TEXT, state.f_label);
+        text(
+            dc,
+            action.label(),
+            &rect(24, top, 176, top + 40),
+            LEFT,
+            TEXT,
+            state.f_label,
+        );
 
         let cell = r_bind_combo(i);
         let capturing = state.capturing == Some(i as usize);
         let bound = state.bindings.get(action);
         let hover = state.hovered == HIT_BIND0 + i as u8;
-        let bg = if capturing { EMBER } else if hover { SURFACE_HI } else { SURFACE };
+        let bg = if capturing {
+            EMBER
+        } else if hover {
+            SURFACE_HI
+        } else {
+            SURFACE
+        };
         solid_round(dc, &cell, 8, bg);
 
         let (label, color) = if capturing {
@@ -971,8 +1370,14 @@ unsafe fn draw_bindings(dc: Handle, state: &State) {
     }
 
     let hint_y = BIND_TOP + 5 * BIND_ROW_H + 4;
-    text(dc, "Click a shortcut, then press the keys. Esc cancels.",
-        &rect(24, hint_y, 416, hint_y + 18), LEFT, TEXT_MUTED, state.f_small);
+    text(
+        dc,
+        "Click a shortcut, then press the keys. Esc cancels.",
+        &rect(24, hint_y, 416, hint_y + 18),
+        LEFT,
+        TEXT_MUTED,
+        state.f_small,
+    );
 }
 
 // ── Draw helpers ─────────────────────────────────────────────────────────────
@@ -997,7 +1402,11 @@ unsafe fn outline_round(dc: Handle, rc: &Rect, radius: i32, color: u32, width: i
 }
 
 unsafe fn fill_circle(dc: Handle, cx: i32, cy: i32, r: i32, fill: u32, ring: u32, ring_w: i32) {
-    let pen = if ring_w > 0 { CreatePen(0, ring_w, ring) } else { GetStockObject(NULL_PEN) };
+    let pen = if ring_w > 0 {
+        CreatePen(0, ring_w, ring)
+    } else {
+        GetStockObject(NULL_PEN)
+    };
     let brush = CreateSolidBrush(fill);
     let old_pen = SelectObject(dc, pen);
     let old_brush = SelectObject(dc, brush);
@@ -1005,7 +1414,9 @@ unsafe fn fill_circle(dc: Handle, cx: i32, cy: i32, r: i32, fill: u32, ring: u32
     SelectObject(dc, old_brush);
     SelectObject(dc, old_pen);
     DeleteObject(brush);
-    if ring_w > 0 { DeleteObject(pen); }
+    if ring_w > 0 {
+        DeleteObject(pen);
+    }
 }
 
 unsafe fn text(dc: Handle, s: &str, rc: &Rect, flags: u32, color: u32, font: Handle) {
@@ -1019,7 +1430,9 @@ unsafe fn text(dc: Handle, s: &str, rc: &Rect, flags: u32, color: u32, font: Han
 
 fn local_hour() -> f32 {
     let mut t: SystemTime = unsafe { mem::zeroed() };
-    unsafe { GetLocalTime(&mut t); }
+    unsafe {
+        GetLocalTime(&mut t);
+    }
     t.hour as f32 + t.min as f32 / 60.0
 }
 

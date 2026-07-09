@@ -32,17 +32,25 @@ pub fn request_red_mode(_index: usize) {}
 
 /// The running app's current red mode index, or 0 (off) when nothing is running.
 #[cfg(not(target_os = "windows"))]
-pub fn current_red_mode() -> usize { 0 }
+pub fn current_red_mode() -> usize {
+    0
+}
 
 /// The running app's current screen brightness (percent) and warmth (Kelvin), and
 /// whether it is running at all. Used by the settings window to stay in sync with
 /// the hotkeys. All no-ops off Windows.
 #[cfg(not(target_os = "windows"))]
-pub fn current_bright() -> i32 { 0 }
+pub fn current_bright() -> i32 {
+    0
+}
 #[cfg(not(target_os = "windows"))]
-pub fn current_warmth() -> i32 { 0 }
+pub fn current_warmth() -> i32 {
+    0
+}
 #[cfg(not(target_os = "windows"))]
-pub fn runtime_running() -> bool { false }
+pub fn runtime_running() -> bool {
+    false
+}
 
 /// Suspend the global hotkeys so the bindings panel can capture any combo. No-op
 /// off Windows or when nothing is running.
@@ -59,7 +67,7 @@ mod windows {
     use crate::display::{self, Display};
     use crate::hotkeys::Action;
     use crate::redmode::RedMode;
-    use crate::schedule::{Curve, target_at};
+    use crate::schedule::{target_at, Curve};
     use std::ffi::c_void;
     use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -210,7 +218,14 @@ mod windows {
         let mut config = Config::load();
         // Quit is a fixed built-in; the action hotkeys come from the user's
         // bindings. SAFETY: registering a global hotkey against this thread's queue.
-        unsafe { RegisterHotKey(std::ptr::null_mut(), ID_QUIT, MOD_CONTROL | MOD_ALT | MOD_NO_REPEAT, VK_Q) };
+        unsafe {
+            RegisterHotKey(
+                std::ptr::null_mut(),
+                ID_QUIT,
+                MOD_CONTROL | MOD_ALT | MOD_NO_REPEAT,
+                VK_Q,
+            )
+        };
         let mut hotkeys = register_bindings(&config);
 
         // Running nudges from the brightness and warmth hotkeys, folded into the
@@ -253,7 +268,14 @@ mod windows {
                         break;
                     }
                     if let Some(&(_, action)) = hotkeys.iter().find(|(i, _)| *i == id) {
-                        dispatch(action, &mut display, &mut config, &mut mode, &mut bright_trim, &mut warm_trim);
+                        dispatch(
+                            action,
+                            &mut display,
+                            &mut config,
+                            &mut mode,
+                            &mut bright_trim,
+                            &mut warm_trim,
+                        );
                     }
                 }
                 // The settings window asked for a specific mode.
@@ -304,7 +326,12 @@ mod windows {
 
     /// Set the screen's warmth and brightness to match the daily curves right now,
     /// with the running warmth and brightness nudges folded in.
-    fn apply_cycle(display: &mut Box<dyn Display>, config: &Config, bright_trim: f32, warm_trim: f32) {
+    fn apply_cycle(
+        display: &mut Box<dyn Display>,
+        config: &Config,
+        bright_trim: f32,
+        warm_trim: f32,
+    ) {
         let mut target = target_at(&config.warmth, &config.brightness, local_hour());
         target.warmth_kelvin = (target.warmth_kelvin + warm_trim).clamp(WARM_MIN, WARM_MAX);
         target.brightness = (target.brightness + bright_trim).clamp(0.0, 1.0);
@@ -331,8 +358,12 @@ mod windows {
                 CURRENT_MODE.store(mode.index() as u32, Ordering::SeqCst);
                 println!("Red mode: {:?}", *mode);
             }
-            Action::BrightnessUp => nudge_brightness(display, config, bright_trim, *warm_trim, STEP),
-            Action::BrightnessDown => nudge_brightness(display, config, bright_trim, *warm_trim, -STEP),
+            Action::BrightnessUp => {
+                nudge_brightness(display, config, bright_trim, *warm_trim, STEP)
+            }
+            Action::BrightnessDown => {
+                nudge_brightness(display, config, bright_trim, *warm_trim, -STEP)
+            }
             // Warmer means fewer Kelvin (more red), cooler means more.
             Action::WarmerNow => nudge_warmth(display, config, *bright_trim, warm_trim, -WARM_STEP),
             Action::CoolerNow => nudge_warmth(display, config, *bright_trim, warm_trim, WARM_STEP),
@@ -343,7 +374,13 @@ mod windows {
     /// brightness the settings slider shows, so the keys and the slider stay in
     /// lockstep. In Day cycle mode there is no one number to move, so it rides a
     /// runtime trim on top of the curve instead.
-    fn nudge_brightness(display: &mut Box<dyn Display>, config: &mut Config, trim: &mut f32, warm_trim: f32, step: f32) {
+    fn nudge_brightness(
+        display: &mut Box<dyn Display>,
+        config: &mut Config,
+        trim: &mut f32,
+        warm_trim: f32,
+        step: f32,
+    ) {
         if config.brightness.points().len() == 1 {
             let updated = (config.brightness.points()[0].value + step).clamp(0.0, 1.0);
             config.brightness = Curve::new(vec![(0.0, updated)]);
@@ -358,7 +395,13 @@ mod windows {
 
     /// Nudge the screen warmth, the same way `nudge_brightness` handles brightness:
     /// edit-and-save in Constant mode, a runtime trim in Day cycle mode.
-    fn nudge_warmth(display: &mut Box<dyn Display>, config: &mut Config, bright_trim: f32, trim: &mut f32, step: f32) {
+    fn nudge_warmth(
+        display: &mut Box<dyn Display>,
+        config: &mut Config,
+        bright_trim: f32,
+        trim: &mut f32,
+        step: f32,
+    ) {
         if config.warmth.points().len() == 1 {
             let updated = (config.warmth.points()[0].value + step).clamp(WARM_MIN, WARM_MAX);
             config.warmth = Curve::new(vec![(0.0, updated)]);
@@ -378,7 +421,14 @@ mod windows {
         for (offset, (action, combo)) in config.bindings.entries().iter().enumerate() {
             let id = BIND_ID_BASE + offset as i32;
             // SAFETY: registering a global hotkey against this thread's queue.
-            let ok = unsafe { RegisterHotKey(std::ptr::null_mut(), id, combo.register_modifiers(), combo.vk) != 0 };
+            let ok = unsafe {
+                RegisterHotKey(
+                    std::ptr::null_mut(),
+                    id,
+                    combo.register_modifiers(),
+                    combo.vk,
+                ) != 0
+            };
             if ok {
                 map.push((id, *action));
             }

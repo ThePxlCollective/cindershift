@@ -45,7 +45,11 @@ impl Curve {
         if index >= self.points.len() {
             return;
         }
-        let min_h = if index > 0 { self.points[index - 1].hour + 0.05 } else { 0.0 };
+        let min_h = if index > 0 {
+            self.points[index - 1].hour + 0.05
+        } else {
+            0.0
+        };
         let max_h = if index + 1 < self.points.len() {
             self.points[index + 1].hour - 0.05
         } else {
@@ -58,7 +62,8 @@ impl Curve {
     /// Add a point at the given time and value, keeping the list sorted.
     pub fn add_point(&mut self, hour: f32, value: f32) {
         self.points.push(Point { hour, value });
-        self.points.sort_by(|a, b| a.hour.partial_cmp(&b.hour).expect("hours are real numbers"));
+        self.points
+            .sort_by(|a, b| a.hour.partial_cmp(&b.hour).expect("hours are real numbers"));
     }
 
     /// Remove the point at `index`. Does nothing if only one point remains.

@@ -75,18 +75,30 @@ impl KeyCombo {
         const MOD_SHIFT: u32 = 0x0004;
         const MOD_NOREPEAT: u32 = 0x4000;
         let mut m = MOD_NOREPEAT;
-        if self.alt { m |= MOD_ALT; }
-        if self.ctrl { m |= MOD_CONTROL; }
-        if self.shift { m |= MOD_SHIFT; }
+        if self.alt {
+            m |= MOD_ALT;
+        }
+        if self.ctrl {
+            m |= MOD_CONTROL;
+        }
+        if self.shift {
+            m |= MOD_SHIFT;
+        }
         m
     }
 
     /// A readable label like "Ctrl+Alt+R" for the bindings panel.
     pub fn label(self) -> String {
         let mut s = String::new();
-        if self.ctrl { s.push_str("Ctrl+"); }
-        if self.alt { s.push_str("Alt+"); }
-        if self.shift { s.push_str("Shift+"); }
+        if self.ctrl {
+            s.push_str("Ctrl+");
+        }
+        if self.alt {
+            s.push_str("Alt+");
+        }
+        if self.shift {
+            s.push_str("Shift+");
+        }
         s.push_str(&vk_label(self.vk));
         s
     }
@@ -101,12 +113,17 @@ pub struct Bindings {
 
 impl Bindings {
     pub fn empty() -> Self {
-        Bindings { entries: Vec::new() }
+        Bindings {
+            entries: Vec::new(),
+        }
     }
 
     /// The combo bound to an action, if any.
     pub fn get(&self, action: Action) -> Option<KeyCombo> {
-        self.entries.iter().find(|(a, _)| *a == action).map(|(_, c)| *c)
+        self.entries
+            .iter()
+            .find(|(a, _)| *a == action)
+            .map(|(_, c)| *c)
     }
 
     /// Bind an action to a combo, replacing any existing binding for it.
@@ -133,9 +150,33 @@ impl Default for Bindings {
         const VK_UP: u32 = 0x26;
         const VK_DOWN: u32 = 0x28;
         let mut b = Bindings::empty();
-        b.set(Action::ToggleRedMode, KeyCombo { ctrl: true, alt: true, shift: false, vk: VK_R });
-        b.set(Action::BrightnessUp, KeyCombo { ctrl: true, alt: true, shift: false, vk: VK_UP });
-        b.set(Action::BrightnessDown, KeyCombo { ctrl: true, alt: true, shift: false, vk: VK_DOWN });
+        b.set(
+            Action::ToggleRedMode,
+            KeyCombo {
+                ctrl: true,
+                alt: true,
+                shift: false,
+                vk: VK_R,
+            },
+        );
+        b.set(
+            Action::BrightnessUp,
+            KeyCombo {
+                ctrl: true,
+                alt: true,
+                shift: false,
+                vk: VK_UP,
+            },
+        );
+        b.set(
+            Action::BrightnessDown,
+            KeyCombo {
+                ctrl: true,
+                alt: true,
+                shift: false,
+                vk: VK_DOWN,
+            },
+        );
         b
     }
 }

@@ -60,9 +60,12 @@ struct ConfigFile {
 #[derive(Serialize, Deserialize)]
 struct BindingRow {
     action: String,
-    #[serde(default)] ctrl: bool,
-    #[serde(default)] alt: bool,
-    #[serde(default)] shift: bool,
+    #[serde(default)]
+    ctrl: bool,
+    #[serde(default)]
+    alt: bool,
+    #[serde(default)]
+    shift: bool,
     vk: u32,
 }
 
@@ -86,7 +89,15 @@ impl Config {
                 let mut b = Bindings::empty();
                 for r in rows {
                     if let Some(action) = Action::from_id(&r.action) {
-                        b.set(action, KeyCombo { ctrl: r.ctrl, alt: r.alt, shift: r.shift, vk: r.vk });
+                        b.set(
+                            action,
+                            KeyCombo {
+                                ctrl: r.ctrl,
+                                alt: r.alt,
+                                shift: r.shift,
+                                vk: r.vk,
+                            },
+                        );
                     }
                 }
                 b
@@ -95,10 +106,18 @@ impl Config {
         // Seed the remembered Constant values from the file, or from the curve when
         // it is a single held point, or neutral defaults.
         let const_warmth = file.const_warmth.unwrap_or_else(|| {
-            if file.warmth.len() == 1 { file.warmth[0][1] } else { 6500.0 }
+            if file.warmth.len() == 1 {
+                file.warmth[0][1]
+            } else {
+                6500.0
+            }
         });
         let const_bright = file.const_bright.unwrap_or_else(|| {
-            if file.brightness.len() == 1 { file.brightness[0][1] } else { 0.8 }
+            if file.brightness.len() == 1 {
+                file.brightness[0][1]
+            } else {
+                0.8
+            }
         });
         Some(Config {
             location: None,
@@ -116,14 +135,33 @@ impl Config {
             return false;
         };
         let file = ConfigFile {
-            warmth: self.warmth.points().iter().map(|p| [p.hour, p.value]).collect(),
-            brightness: self.brightness.points().iter().map(|p| [p.hour, p.value]).collect(),
+            warmth: self
+                .warmth
+                .points()
+                .iter()
+                .map(|p| [p.hour, p.value])
+                .collect(),
+            brightness: self
+                .brightness
+                .points()
+                .iter()
+                .map(|p| [p.hour, p.value])
+                .collect(),
             const_warmth: Some(self.const_warmth),
             const_bright: Some(self.const_bright),
-            bindings: Some(self.bindings.entries().iter().map(|(a, c)| BindingRow {
-                action: a.id().to_string(),
-                ctrl: c.ctrl, alt: c.alt, shift: c.shift, vk: c.vk,
-            }).collect()),
+            bindings: Some(
+                self.bindings
+                    .entries()
+                    .iter()
+                    .map(|(a, c)| BindingRow {
+                        action: a.id().to_string(),
+                        ctrl: c.ctrl,
+                        alt: c.alt,
+                        shift: c.shift,
+                        vk: c.vk,
+                    })
+                    .collect(),
+            ),
         };
         let text = match toml::to_string_pretty(&file) {
             Ok(t) => t,
@@ -138,7 +176,11 @@ impl Config {
 
 fn config_path() -> Option<std::path::PathBuf> {
     let appdata = std::env::var("APPDATA").ok()?;
-    Some(std::path::Path::new(&appdata).join("Cindershift").join("config.toml"))
+    Some(
+        std::path::Path::new(&appdata)
+            .join("Cindershift")
+            .join("config.toml"),
+    )
 }
 
 impl Default for Config {

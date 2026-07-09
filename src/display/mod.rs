@@ -9,13 +9,13 @@ use crate::redmode::RedMode;
 use crate::schedule::ScreenTarget;
 
 #[cfg(target_os = "windows")]
-mod windows;
-#[cfg(target_os = "windows")]
 mod cursor;
-#[cfg(target_os = "macos")]
-mod macos;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "windows")]
+mod windows;
 
 /// Anything that can change what the screen actually emits.
 pub trait Display {
@@ -49,6 +49,9 @@ pub fn preview(target: ScreenTarget) {
     windows::apply_target_to_screen(&target);
 }
 
+#[cfg(not(target_os = "windows"))]
+pub fn preview(_target: ScreenTarget) {}
+
 /// Force the screen and cursor back to normal. A safety valve for the rare case
 /// where something left a mode on, reachable from the command line as `reset`.
 #[cfg(target_os = "windows")]
@@ -57,3 +60,6 @@ pub fn reset() {
     let mut display = windows::WindowsDisplay::new();
     display.set_red_mode(RedMode::Off);
 }
+
+#[cfg(not(target_os = "windows"))]
+pub fn reset() {}

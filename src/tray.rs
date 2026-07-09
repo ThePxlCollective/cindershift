@@ -4,6 +4,8 @@
 //! a small menu to open the settings curve editor or quit. Double-clicking the
 //! icon opens settings too. Dropping the Tray removes the icon cleanly.
 
+#![allow(clippy::upper_case_acronyms)]
+
 use crate::ui;
 use std::ffi::c_void;
 use std::mem;
@@ -244,12 +246,7 @@ impl Drop for Tray {
     }
 }
 
-unsafe extern "system" fn tray_wnd_proc(
-    hwnd: HWND,
-    msg: u32,
-    wp: WPARAM,
-    lp: LPARAM,
-) -> LRESULT {
+unsafe extern "system" fn tray_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     // Explorer broadcasts this after (re)creating the taskbar. Re-adding the icon
     // here is what makes it appear reliably at login and survive an Explorer crash.
     let taskbar_created = TASKBAR_CREATED.load(Ordering::SeqCst);
@@ -287,7 +284,9 @@ fn open_settings() {
             // window can never permanently block Settings from opening again.
             struct Guard;
             impl Drop for Guard {
-                fn drop(&mut self) { SETTINGS_OPEN.store(false, Ordering::SeqCst); }
+                fn drop(&mut self) {
+                    SETTINGS_OPEN.store(false, Ordering::SeqCst);
+                }
             }
             let _guard = Guard;
             ui::settings::open();
@@ -307,7 +306,15 @@ unsafe fn show_menu(hwnd: HWND) {
     // SetForegroundWindow + PostMessage(WM_NULL) are a documented Windows
     // requirement so the popup dismisses cleanly when the user clicks outside it.
     SetForegroundWindow(hwnd);
-    TrackPopupMenu(hmenu, TPM_BOTTOMALIGN | TPM_RIGHTALIGN, pos.x, pos.y, 0, hwnd, std::ptr::null());
+    TrackPopupMenu(
+        hmenu,
+        TPM_BOTTOMALIGN | TPM_RIGHTALIGN,
+        pos.x,
+        pos.y,
+        0,
+        hwnd,
+        std::ptr::null(),
+    );
     PostMessageW(hwnd, WM_NULL, 0, 0);
     DestroyMenu(hmenu);
 }

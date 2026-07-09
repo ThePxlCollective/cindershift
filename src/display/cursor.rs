@@ -113,20 +113,50 @@ impl BitmapHeader {
 
 #[link(name = "user32")]
 extern "system" {
-    fn LoadImageW(instance: Handle, name: *const u16, kind: u32, cx: i32, cy: i32, load: u32) -> Handle;
+    fn LoadImageW(
+        instance: Handle,
+        name: *const u16,
+        kind: u32,
+        cx: i32,
+        cy: i32,
+        load: u32,
+    ) -> Handle;
     fn GetIconInfo(icon: Handle, info: *mut IconInfo) -> i32;
     fn CreateIconIndirect(info: *const IconInfo) -> Handle;
     fn SetSystemCursor(cursor: Handle, id: u32) -> i32;
     fn SystemParametersInfoW(action: u32, param: u32, value: *mut c_void, notify: u32) -> i32;
     fn GetSystemMetrics(index: i32) -> i32;
-    fn DrawIconEx(dc: Handle, x: i32, y: i32, icon: Handle, cx: i32, cy: i32, step: u32, brush: Handle, flags: u32) -> i32;
+    fn DrawIconEx(
+        dc: Handle,
+        x: i32,
+        y: i32,
+        icon: Handle,
+        cx: i32,
+        cy: i32,
+        step: u32,
+        brush: Handle,
+        flags: u32,
+    ) -> i32;
 }
 
 #[link(name = "gdi32")]
 extern "system" {
     fn CreateCompatibleDC(dc: Handle) -> Handle;
-    fn CreateDIBSection(dc: Handle, header: *const BitmapHeader, usage: u32, bits: *mut *mut c_void, section: Handle, offset: u32) -> Handle;
-    fn CreateBitmap(width: i32, height: i32, planes: u32, bit_count: u32, bits: *const c_void) -> Handle;
+    fn CreateDIBSection(
+        dc: Handle,
+        header: *const BitmapHeader,
+        usage: u32,
+        bits: *mut *mut c_void,
+        section: Handle,
+        offset: u32,
+    ) -> Handle;
+    fn CreateBitmap(
+        width: i32,
+        height: i32,
+        planes: u32,
+        bit_count: u32,
+        bits: *const c_void,
+    ) -> Handle;
     fn SelectObject(dc: Handle, object: Handle) -> Handle;
     fn DeleteObject(object: Handle) -> i32;
     fn DeleteDC(dc: Handle) -> i32;
@@ -205,7 +235,14 @@ unsafe fn red_copy(system_id: u16, brightness: f32, tint_g: f32, tint_b: f32) ->
     let memory_dc = CreateCompatibleDC(std::ptr::null_mut());
     let header = BitmapHeader::canvas(width, height);
     let mut pixels: *mut c_void = std::ptr::null_mut();
-    let canvas = CreateDIBSection(memory_dc, &header, DIB_RGB_COLORS, &mut pixels, std::ptr::null_mut(), 0);
+    let canvas = CreateDIBSection(
+        memory_dc,
+        &header,
+        DIB_RGB_COLORS,
+        &mut pixels,
+        std::ptr::null_mut(),
+        0,
+    );
     if canvas.is_null() || pixels.is_null() {
         DeleteDC(memory_dc);
         return None;
@@ -220,17 +257,37 @@ unsafe fn red_copy(system_id: u16, brightness: f32, tint_g: f32, tint_b: f32) ->
     for i in 0..count {
         *canvas_pixels.add(i) = 0x0000_0000; // black background
     }
-    DrawIconEx(memory_dc, 0, 0, source, width, height, 0, std::ptr::null_mut(), DI_NORMAL);
+    DrawIconEx(
+        memory_dc,
+        0,
+        0,
+        source,
+        width,
+        height,
+        0,
+        std::ptr::null_mut(),
+        DI_NORMAL,
+    );
     GdiFlush();
     let mut on_black = vec![0u32; count];
-    for i in 0..count {
-        on_black[i] = *canvas_pixels.add(i);
+    for (i, slot) in on_black.iter_mut().enumerate() {
+        *slot = *canvas_pixels.add(i);
     }
 
     for i in 0..count {
         *canvas_pixels.add(i) = 0x00FF_FFFF; // white background
     }
-    DrawIconEx(memory_dc, 0, 0, source, width, height, 0, std::ptr::null_mut(), DI_NORMAL);
+    DrawIconEx(
+        memory_dc,
+        0,
+        0,
+        source,
+        width,
+        height,
+        0,
+        std::ptr::null_mut(),
+        DI_NORMAL,
+    );
     GdiFlush();
 
     // Turn each pixel into red while keeping its recovered transparency, so the
@@ -238,11 +295,18 @@ unsafe fn red_copy(system_id: u16, brightness: f32, tint_g: f32, tint_b: f32) ->
     // body turns red and a dark outline stays dark to frame the shape against the
     // screen. `brightness` scales the body but keeps a floor, so a dim cursor is
     // still clearly red rather than collapsing into a black blob.
-    for i in 0..count {
-        let cb = on_black[i];
+    for (i, &cb) in on_black.iter().enumerate() {
         let cw = *canvas_pixels.add(i);
-        let (br, bg, bb) = (((cb >> 16) & 0xFF) as i32, ((cb >> 8) & 0xFF) as i32, (cb & 0xFF) as i32);
-        let (wr, wg, wb) = (((cw >> 16) & 0xFF) as i32, ((cw >> 8) & 0xFF) as i32, (cw & 0xFF) as i32);
+        let (br, bg, bb) = (
+            ((cb >> 16) & 0xFF) as i32,
+            ((cb >> 8) & 0xFF) as i32,
+            (cb & 0xFF) as i32,
+        );
+        let (wr, wg, wb) = (
+            ((cw >> 16) & 0xFF) as i32,
+            ((cw >> 8) & 0xFF) as i32,
+            (cw & 0xFF) as i32,
+        );
         // Agreement between the two backgrounds means opaque; a gap means that
         // much see-through. Averaging the three channels smooths anti-aliasing.
         let alpha = (255 - ((wr - br) + (wg - bg) + (wb - bb)) / 3).clamp(0, 255);
