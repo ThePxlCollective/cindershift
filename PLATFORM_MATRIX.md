@@ -15,9 +15,10 @@ what is outstanding.
 | Red mode — Pure | ✅ Smoke-tested | ✅ Implemented | ✅ Implemented |
 | Red mode — Amber | ✅ Smoke-tested | ✅ Implemented | ✅ Implemented |
 | Solar-based day curve | ✅ Smoke-tested | ✅ Smoke-tested (pure Rust) | ✅ Smoke-tested (pure Rust) |
-| Settings UI (curve editor) | ✅ Smoke-tested | ❌ Not started | ❌ Not started |
-| Transition overlay | ✅ Smoke-tested | ⚠️ Stub (TODO: NSWindow) | ⚠️ Stub (TODO: X11 composite) |
-| System tray | ✅ Smoke-tested | ⚠️ Stub (TODO: NSStatusItem) | ⚠️ Stub (TODO: SNI/D-Bus) |
+| City-name geocoding | ✅ Smoke-tested | ✅ Implemented | ✅ Implemented |
+| Settings UI | ✅ Smoke-tested | ✅ Implemented (NSWindow/ObjC FFI) | ✅ Implemented (GTK3) |
+| Transition overlay | ✅ Removed (no animation) | ⚠️ Stub | ⚠️ Stub |
+| System tray | ✅ Smoke-tested | ⚠️ Stub (TODO: NSStatusItem) | ✅ Implemented (GTK StatusIcon) |
 | Global hotkeys — keyboard | ✅ Smoke-tested | ⚠️ Stub (TODO: CGEventTap) | ⚠️ Stub (TODO: XGrabKey) |
 | Global hotkeys — mouse side buttons | ✅ Smoke-tested | ⚠️ Stub | ⚠️ Stub |
 | Autostart at login | ✅ Smoke-tested | ✅ Implemented (LaunchAgent) | ✅ Implemented (XDG .desktop) |
@@ -40,31 +41,33 @@ what is outstanding.
 - **Smoke-tested**: No. Code compiles and is architecturally correct but has not
   run on a real Mac. Verified via CI (macOS-latest GitHub Actions runner).
 - **What works**: Display gamma via `CGSetDisplayTransferByTable`, LaunchAgent
-  autostart, solar scheduling, SIGINT-based quit, config round-trips.
-- **What does not work yet**: Tray icon, global hotkeys, transition overlay.
-  All require Objective-C runtime wiring (NSStatusItem, CGEventTap, NSWindow)
-  that is deferred to a future milestone.
+  autostart, solar scheduling, SIGINT-based quit, config round-trips,
+  NSWindow settings panel with sliders/city-name geocoding (raw ObjC FFI).
+- **What does not work yet**: Tray icon, global hotkeys. Requires Objective-C
+  runtime class registration (NSStatusItem, CGEventTap) deferred to a future
+  milestone. Transition overlay removed — no animations by design.
 
 ### Linux (X11)
 
-- **Smoke-tested**: No. Verified to compile and link against `libX11` and
-  `libXrandr` on `ubuntu-latest` in CI.
+- **Smoke-tested**: No. Verified to compile and link against `libX11`,
+  `libXrandr`, and `libgtk-3` on `ubuntu-latest` in CI.
 - **What works**: XRandR gamma via `XRRSetCrtcGamma` on all CRTCs, XDG
-  autostart, solar scheduling, SIGINT/SIGTERM quit.
-- **What does not work yet**: Tray icon (SNI/D-Bus), global hotkeys (XGrabKey),
-  transition overlay. Wayland gamma control is not yet wired.
+  autostart, solar scheduling, SIGINT/SIGTERM quit, GTK3 settings window
+  (full UI: mode toggle, warmth/brightness sliders, red mode, city geocoding,
+  key-binding capture), system-tray icon via `gtk::StatusIcon` (X11 desktops).
+- **What does not work yet**: Global hotkeys (XGrabKey — stub, no runtime
+  effect), Wayland gamma control, transition overlay (removed by design).
 
 ## Manual gate checklist (Windows)
 
 Run these before tagging a public release.
 
 - [ ] `cindershift` starts and shifts the screen at the correct warmth
-- [ ] Transition overlay appears at sunrise / sunset
 - [ ] `Ctrl+Alt+R` cycles through red modes
 - [ ] `Ctrl+Alt+Up` / `Ctrl+Alt+Down` adjust brightness
 - [ ] Tray icon appears; right-click menu shows Settings and Quit
-- [ ] Settings window opens; curves, sliders, location page, and bindings panel
-      all respond correctly
+- [ ] Settings window opens; sliders, location page, and bindings panel respond
+- [ ] City-name geocoding works in the Settings location page
 - [ ] `cindershift autostart on` enables startup; login confirms
 - [ ] `cindershift reset` restores a normal screen
 - [ ] `Ctrl+Alt+Q` quits and restores

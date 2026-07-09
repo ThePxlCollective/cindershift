@@ -12,3 +12,15 @@ license = "MIT"
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
+# Lightweight HTTP client for city geocoding (Nominatim/OpenStreetMap).
+ureq = { version = "2", features = ["native-tls"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# GTK3 for settings window and tray icon on Linux.
+gtk = { version = "0.18", package = "gtk" }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true

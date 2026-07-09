@@ -44,7 +44,6 @@ const TPM_RIGHTALIGN: u32 = 0x0008;
 
 const ID_SETTINGS: usize = 1001;
 const ID_QUIT: usize = 1002;
-const ID_TEST_OVERLAY: usize = 1003;
 const TRAY_UID: u32 = 1;
 
 static SETTINGS_OPEN: AtomicBool = AtomicBool::new(false);
@@ -270,7 +269,6 @@ unsafe extern "system" fn tray_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
         WM_COMMAND => {
             match wp & 0xFFFF {
                 ID_SETTINGS => open_settings(),
-                ID_TEST_OVERLAY => crate::overlay::force_show_overlay(),
                 ID_QUIT => PostQuitMessage(0),
                 _ => {}
             }
@@ -314,12 +312,6 @@ fn open_settings() {
 unsafe fn show_menu(hwnd: HWND) {
     let hmenu = CreatePopupMenu();
     AppendMenuW(hmenu, MF_STRING, ID_SETTINGS, wide("Settings").as_ptr());
-    AppendMenuW(
-        hmenu,
-        MF_STRING,
-        ID_TEST_OVERLAY,
-        wide("Preview animation").as_ptr(),
-    );
     AppendMenuW(hmenu, MF_SEPARATOR, 0, std::ptr::null());
     AppendMenuW(hmenu, MF_STRING, ID_QUIT, wide("Quit").as_ptr());
 

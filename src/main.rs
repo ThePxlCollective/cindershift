@@ -15,6 +15,7 @@ mod autostart;
 mod color;
 mod config;
 mod display;
+mod geocode;
 mod hotkeys;
 mod overlay;
 mod platform;
@@ -157,6 +158,7 @@ fn location_command(mut args: impl Iterator<Item = String>) {
                     config.location = Some(Location {
                         latitude: lat,
                         longitude: lon,
+                        city_name: None,
                     });
                     if config.save() {
                         println!("Location set to {lat:.4}°N, {lon:.4}°E.");

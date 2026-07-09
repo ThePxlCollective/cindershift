@@ -148,7 +148,6 @@ const HIT_SWATCH0: u8 = 30; // + index (0..3)
 const HIT_BIND0: u8 = 40; // + index (0..4), the combo cell
 const HIT_CLEAR0: u8 = 50; // + index (0..4), the clear x
 const HIT_LOC_CHANGE: u8 = 60; // "Set..." link on location row
-const HIT_ANIM_TOGGLE: u8 = 61; // animations on/off pill
 const HIT_SET_LOC: u8 = 62; // Set button on location page
 const HIT_CLEAR_LOC: u8 = 63; // Clear button on location page
 
@@ -173,11 +172,11 @@ struct State {
     capturing: Option<usize>, // index into Action::all() waiting for a key press
     last_bright: i32,         // last brightness seen from the runtime (to spot hotkey changes)
     last_warmth: i32,         // last warmth seen from the runtime
-    animations: bool,
     location_lat: Option<f64>,
     location_lon: Option<f64>,
-    edit_lat: HWND, // null except when PAGE_LOCATION is showing
-    edit_lon: HWND,
+    location_city: Option<String>, // display name from geocoding
+    geocode_failed: bool,          // true after a failed city lookup
+    edit_city: HWND,               // null except when PAGE_LOCATION is showing
     hbr_edit: Handle, // background brush for EDIT controls (campfire palette)
     f_title: Handle,
     f_label: Handle,
@@ -396,6 +395,7 @@ extern "system" {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct GdiPoint {
     x: i32,
     y: i32,
@@ -611,11 +611,11 @@ unsafe fn on_create(hwnd: HWND, lp: LPARAM) -> LRESULT {
         capturing: None,
         last_bright: crate::runtime::current_bright(),
         last_warmth: crate::runtime::current_warmth(),
-        animations: config.animations,
         location_lat: config.location.as_ref().map(|l| l.latitude),
         location_lon: config.location.as_ref().map(|l| l.longitude),
-        edit_lat: std::ptr::null_mut(),
-        edit_lon: std::ptr::null_mut(),
+        location_city: config.location.as_ref().and_then(|l| l.city_name.clone()),
+        geocode_failed: false,
+        edit_city: std::ptr::null_mut(),
         hbr_edit: CreateSolidBrush(SURFACE),
         f_title: mkfont(-22, 600),
         f_label: mkfont(-16, 500),
@@ -644,11 +644,8 @@ unsafe fn on_destroy(hwnd: HWND) -> LRESULT {
         if !state.saved {
             crate::display::preview(state.restore);
         }
-        if !state.edit_lat.is_null() {
-            DestroyWindow(state.edit_lat);
-        }
-        if !state.edit_lon.is_null() {
-            DestroyWindow(state.edit_lon);
+        if !state.edit_city.is_null() {
+            DestroyWindow(state.edit_city);
         }
         DeleteObject(state.hbr_edit);
         for f in [state.f_title, state.f_label, state.f_value, state.f_small] {
@@ -700,18 +697,9 @@ fn r_loc_row() -> Rect {
 fn r_loc_change_btn() -> Rect {
     rect(310, 362, 416, 386)
 }
-fn r_anim_row() -> Rect {
-    rect(24, 390, 416, 410)
-}
-fn r_anim_pill() -> Rect {
-    rect(374, 392, 414, 408)
-}
 // Location page layout.
-fn r_loc_lat_edit() -> Rect {
+fn r_loc_city_edit() -> Rect {
     rect(24, 116, 416, 148)
-}
-fn r_loc_lon_edit() -> Rect {
-    rect(24, 180, 416, 212)
 }
 fn r_loc_set_btn() -> Rect {
     rect(196, 252, 310, 284)
@@ -751,9 +739,6 @@ fn hit_test(x: i32, y: i32, day_cycle: bool) -> u8 {
     }
     if r_loc_change_btn().contains(x, y) {
         return HIT_LOC_CHANGE;
-    }
-    if r_anim_pill().contains(x, y) {
-        return HIT_ANIM_TOGGLE;
     }
     if r_save().contains(x, y) {
         return HIT_SAVE;
@@ -898,10 +883,6 @@ unsafe fn on_lbutton_down(hwnd: HWND, lp: LPARAM) {
         HIT_LOC_CHANGE => {
             navigate_to_location(hwnd, state);
         }
-        HIT_ANIM_TOGGLE => {
-            state.animations = !state.animations;
-            repaint(hwnd);
-        }
         _ => {}
     }
 }
@@ -946,18 +927,26 @@ unsafe fn on_location_click(hwnd: HWND, state: &mut State, x: i32, y: i32) {
             repaint(hwnd);
         }
         HIT_SET_LOC => {
-            let lat = read_edit_f64(state.edit_lat);
-            let lon = read_edit_f64(state.edit_lon);
-            if let (Some(lat), Some(lon)) = (lat, lon) {
-                if (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon) {
-                    state.location_lat = Some(lat);
-                    state.location_lon = Some(lon);
-                    save_location(state);
-                    navigate_from_location(state);
-                    state.page = PAGE_MAIN;
-                    repaint(hwnd);
+            if let Some(city) = read_edit_str(state.edit_city) {
+                let city = city.trim().to_string();
+                if !city.is_empty() {
+                    match crate::geocode::lookup(&city) {
+                        Some((lat, lon, display)) => {
+                            state.location_lat = Some(lat);
+                            state.location_lon = Some(lon);
+                            state.location_city = Some(display);
+                            state.geocode_failed = false;
+                            save_location(state);
+                            navigate_from_location(state);
+                            state.page = PAGE_MAIN;
+                            repaint(hwnd);
+                        }
+                        None => {
+                            state.geocode_failed = true;
+                            repaint(hwnd);
+                        }
+                    }
                 }
-                // If out of range, do nothing — user can correct the input.
             }
         }
         HIT_CLEAR_LOC => {
@@ -972,83 +961,59 @@ unsafe fn on_location_click(hwnd: HWND, state: &mut State, x: i32, y: i32) {
     }
 }
 
-/// Navigate to the location page: create EDIT controls pre-populated with the
-/// current location (if set) and give focus to the latitude field.
+/// Navigate to the location page: create a single city-name EDIT control.
 unsafe fn navigate_to_location(hwnd: HWND, state: &mut State) {
     let inst = GetModuleHandleW(std::ptr::null());
-    let lat_rc = r_loc_lat_edit();
-    let lon_rc = r_loc_lon_edit();
+    let rc = r_loc_city_edit();
 
-    state.edit_lat = CreateWindowExW(
+    state.edit_city = CreateWindowExW(
         WS_EX_CLIENTEDGE,
         wide("EDIT").as_ptr(),
         std::ptr::null(),
         WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
-        lat_rc.left,
-        lat_rc.top,
-        lat_rc.right - lat_rc.left,
-        lat_rc.bottom - lat_rc.top,
-        hwnd,
-        std::ptr::null_mut(),
-        inst,
-        std::ptr::null_mut(),
-    );
-    state.edit_lon = CreateWindowExW(
-        WS_EX_CLIENTEDGE,
-        wide("EDIT").as_ptr(),
-        std::ptr::null(),
-        WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
-        lon_rc.left,
-        lon_rc.top,
-        lon_rc.right - lon_rc.left,
-        lon_rc.bottom - lon_rc.top,
+        rc.left,
+        rc.top,
+        rc.right - rc.left,
+        rc.bottom - rc.top,
         hwnd,
         std::ptr::null_mut(),
         inst,
         std::ptr::null_mut(),
     );
 
-    if let Some(lat) = state.location_lat {
-        SetWindowTextW(state.edit_lat, wide(&format!("{lat}")).as_ptr());
-    }
-    if let Some(lon) = state.location_lon {
-        SetWindowTextW(state.edit_lon, wide(&format!("{lon}")).as_ptr());
+    // Pre-fill with the saved city name (or leave blank).
+    if let Some(ref city) = state.location_city {
+        SetWindowTextW(state.edit_city, wide(city).as_ptr());
     }
 
+    state.geocode_failed = false;
     state.page = PAGE_LOCATION;
-    SetFocus(state.edit_lat);
+    SetFocus(state.edit_city);
     repaint(hwnd);
 }
 
-/// Destroy the EDIT controls and clear their handles.
+/// Destroy the city EDIT control and clear its handle.
 unsafe fn navigate_from_location(state: &mut State) {
-    if !state.edit_lat.is_null() {
-        DestroyWindow(state.edit_lat);
-        state.edit_lat = std::ptr::null_mut();
-    }
-    if !state.edit_lon.is_null() {
-        DestroyWindow(state.edit_lon);
-        state.edit_lon = std::ptr::null_mut();
+    if !state.edit_city.is_null() {
+        DestroyWindow(state.edit_city);
+        state.edit_city = std::ptr::null_mut();
     }
 }
 
-/// Read an f64 from a Win32 EDIT control's text. Returns None if empty or unparseable.
-unsafe fn read_edit_f64(edit: HWND) -> Option<f64> {
+/// Read text from a Win32 EDIT control. Returns None if empty or null.
+unsafe fn read_edit_str(edit: HWND) -> Option<String> {
     if edit.is_null() {
         return None;
     }
-    let mut buf = [0u16; 64];
+    let mut buf = [0u16; 256];
     let len = GetWindowTextW(edit, buf.as_mut_ptr(), buf.len() as i32);
     if len <= 0 {
         return None;
     }
-    String::from_utf16_lossy(&buf[..len as usize])
-        .trim()
-        .parse::<f64>()
-        .ok()
+    Some(String::from_utf16_lossy(&buf[..len as usize]))
 }
 
-/// Persist the current location_lat/lon from State to the config file.
+/// Persist the current location from State to the config file.
 fn save_location(state: &State) {
     use crate::config::Location;
     let mut config = crate::config::Config::load();
@@ -1056,6 +1021,7 @@ fn save_location(state: &State) {
         (Some(lat), Some(lon)) => Some(Location {
             latitude: lat,
             longitude: lon,
+            city_name: state.location_city.clone(),
         }),
         _ => None,
     };
@@ -1221,7 +1187,6 @@ unsafe fn save(state: &mut State) {
     // Always remember the Constant values so they survive Day cycle.
     config.const_warmth = state.warmth as f32;
     config.const_bright = state.bright as f32 / 100.0;
-    config.animations = state.animations;
     if state.day_cycle {
         let d = Config::default();
         config.warmth = d.warmth;
@@ -1346,12 +1311,11 @@ unsafe fn draw_card(dc: Handle, state: &State) {
         return;
     }
 
-    // Header: an ember dot, the wordmark, a gear, and a close ✕.
-    fill_circle(dc, 32, 27, 6, EMBER, EMBER, 0);
+    // Header: wordmark, gear, and close ✕.
     text(
         dc,
         "Cindershift",
-        &rect(46, 12, 300, 42),
+        &rect(24, 12, 300, 42),
         LEFT,
         TEXT,
         state.f_title,
@@ -1365,7 +1329,10 @@ unsafe fn draw_card(dc: Handle, state: &State) {
     // Hint line that explains the current mode.
     let hint_day_loc;
     let hint = if state.day_cycle {
-        if let (Some(lat), Some(lon)) = (state.location_lat, state.location_lon) {
+        if let Some(ref city) = state.location_city {
+            hint_day_loc = format!("Day cycle follows real sunrise/sunset in {}.", city);
+            hint_day_loc.as_str()
+        } else if let (Some(lat), Some(lon)) = (state.location_lat, state.location_lon) {
             hint_day_loc = format!(
                 "Day cycle follows real sunrise/sunset at {:.2}\u{00B0}{}, {:.2}\u{00B0}{}.",
                 lat.abs(),
@@ -1485,15 +1452,18 @@ unsafe fn draw_card(dc: Handle, state: &State) {
         TEXT,
         state.f_label,
     );
-    let loc_val = match (state.location_lat, state.location_lon) {
-        (Some(lat), Some(lon)) => format!(
+    let loc_val = if let Some(ref city) = state.location_city {
+        city.clone()
+    } else if let (Some(lat), Some(lon)) = (state.location_lat, state.location_lon) {
+        format!(
             "{:.4}\u{00B0}{}, {:.4}\u{00B0}{}",
             lat.abs(),
             if lat >= 0.0 { "N" } else { "S" },
             lon.abs(),
             if lon >= 0.0 { "E" } else { "W" },
-        ),
-        _ => "Not set".to_string(),
+        )
+    } else {
+        "Not set".to_string()
     };
     text(
         dc,
@@ -1520,22 +1490,6 @@ unsafe fn draw_card(dc: Handle, state: &State) {
         CENTER,
         if change_hover { EMBER_HI } else { EMBER },
         state.f_small,
-    );
-
-    // Animations toggle row.
-    text(
-        dc,
-        "Animations",
-        &rect(24, 390, 300, 410),
-        LEFT,
-        TEXT,
-        state.f_label,
-    );
-    draw_toggle_pill(
-        dc,
-        &r_anim_pill(),
-        state.animations,
-        state.hovered == HIT_ANIM_TOGGLE,
     );
 
     // Buttons.
@@ -1636,32 +1590,55 @@ unsafe fn draw_cross(dc: Handle, rc: &Rect, inset: i32, width: i32, color: u32) 
     DeleteObject(pen);
 }
 
-/// The gear that opens the bindings panel. A ring of teeth around a hollow hub,
-/// drawn from primitives so it needs no icon font.
+/// The gear that opens the bindings panel. A proper cogwheel polygon with 6 teeth,
+/// each tooth built from four polygon points (base-left, tip-left, tip-right, base-right).
+/// Straight chords connect tooth bases across the gaps, giving the characteristic
+/// notched silhouette without needing arc primitives.
 unsafe fn draw_gear(dc: Handle, hover: bool) {
     let rc = r_gear();
     let cx = (rc.left + rc.right) / 2;
     let cy = (rc.top + rc.bottom) / 2;
     let color = if hover { EMBER } else { TEXT_MUTED };
-    // Teeth: short spokes radiating out, drawn as thick pen strokes.
-    let pen = CreatePen(0, 3, color);
-    let old = SelectObject(dc, pen);
-    for k in 0..8 {
-        let a = k as f32 * std::f32::consts::PI / 4.0;
-        let (s, c) = (a.sin(), a.cos());
-        MoveToEx(
-            dc,
-            cx + (c * 6.0) as i32,
-            cy + (s * 6.0) as i32,
-            std::ptr::null_mut(),
-        );
-        LineTo(dc, cx + (c * 11.0) as i32, cy + (s * 11.0) as i32);
+
+    const N: usize = 6;
+    const OUTER: f32 = 11.0;
+    const INNER: f32 = 7.0;
+    const HUB: i32 = 3;
+
+    let mut pts = [GdiPoint { x: 0, y: 0 }; N * 4];
+    let tau = std::f32::consts::TAU;
+    // Offset by -π/2 so the first tooth points straight up.
+    let offset = -std::f32::consts::FRAC_PI_2;
+
+    for i in 0..N {
+        let base = offset + (i as f32 / N as f32) * tau;
+        let period = tau / N as f32;
+        // 20% gap → tooth → 20% gap within each period.
+        let a_bl = base + 0.20 * period; // base left
+        let a_tl = base + 0.30 * period; // tip  left
+        let a_tr = base + 0.70 * period; // tip  right
+        let a_br = base + 0.80 * period; // base right
+
+        let pt = |r: f32, a: f32| GdiPoint {
+            x: cx + (a.cos() * r).round() as i32,
+            y: cy + (a.sin() * r).round() as i32,
+        };
+        pts[i * 4]     = pt(INNER, a_bl);
+        pts[i * 4 + 1] = pt(OUTER, a_tl);
+        pts[i * 4 + 2] = pt(OUTER, a_tr);
+        pts[i * 4 + 3] = pt(INNER, a_br);
     }
-    SelectObject(dc, old);
-    DeleteObject(pen);
-    // Hub: a filled ring (outer disc, then punch the center with the background).
-    fill_circle(dc, cx, cy, 7, color, color, 0);
-    fill_circle(dc, cx, cy, 3, rgb(BG_TOP.0, BG_TOP.1, BG_TOP.2), color, 0);
+
+    let brush = CreateSolidBrush(color);
+    let old_pen   = SelectObject(dc, GetStockObject(NULL_PEN));
+    let old_brush = SelectObject(dc, brush);
+    Polygon(dc, pts.as_ptr(), (N * 4) as i32);
+    SelectObject(dc, old_brush);
+    SelectObject(dc, old_pen);
+    DeleteObject(brush);
+
+    // Punch a small hole in the center to make it look like a real gear hub.
+    fill_circle(dc, cx, cy, HUB, rgb(BG_TOP.0, BG_TOP.1, BG_TOP.2), color, 0);
 }
 
 /// A left chevron that returns from the bindings panel to the main page.
@@ -1745,32 +1722,7 @@ unsafe fn draw_bindings(dc: Handle, state: &State) {
     );
 }
 
-/// A small on/off pill toggle. Amber fill when on, muted when off.
-unsafe fn draw_toggle_pill(dc: Handle, rc: &Rect, on: bool, hover: bool) {
-    let bg = if on {
-        if hover {
-            EMBER_HI
-        } else {
-            EMBER
-        }
-    } else if hover {
-        SURFACE_HI
-    } else {
-        SURFACE
-    };
-    solid_round(dc, rc, (rc.bottom - rc.top) / 2, bg);
-    // Knob: a white-ish circle on the active side.
-    let r = (rc.bottom - rc.top) / 2 - 2;
-    let cx = if on {
-        rc.right - 2 - r
-    } else {
-        rc.left + 2 + r
-    };
-    let cy = (rc.top + rc.bottom) / 2;
-    fill_circle(dc, cx, cy, r, TEXT, bg, 0);
-}
-
-/// The location page: back button, title, two EDIT controls (drawn by Windows),
+/// The location page: back button, title, a city-name EDIT control,
 /// and Set / Clear buttons.
 unsafe fn draw_location_page(dc: Handle, state: &State) {
     draw_back(dc, state.hovered == HIT_BACK);
@@ -1786,47 +1738,43 @@ unsafe fn draw_location_page(dc: Handle, state: &State) {
 
     text(
         dc,
-        "Set your location for accurate sunrise and sunset times.",
+        "Type your city and Cindershift will look up your sunrise and sunset times.",
         &rect(24, 56, 416, 76),
         LEFT,
         TEXT_MUTED,
         state.f_small,
     );
-    text(
-        dc,
-        "Use decimal degrees — positive = north / east, negative = south / west.",
-        &rect(24, 78, 416, 98),
-        LEFT,
-        TEXT_MUTED,
-        state.f_small,
-    );
 
     text(
         dc,
-        "Latitude",
-        &rect(24, 100, 200, 118),
+        "City",
+        &rect(24, 98, 200, 116),
         LEFT,
         TEXT,
         state.f_label,
     );
-    // The EDIT controls paint themselves; just draw labels and buttons here.
-    text(
-        dc,
-        "Longitude",
-        &rect(24, 164, 200, 182),
-        LEFT,
-        TEXT,
-        state.f_label,
-    );
+    // The EDIT control paints itself — just draw the label and status text.
 
-    text(
-        dc,
-        "Examples:  New York 40.7128, -74.0060   London 51.5074, -0.1278",
-        &rect(24, 220, 416, 238),
-        LEFT,
-        TEXT_MUTED,
-        state.f_small,
-    );
+    if state.geocode_failed {
+        text(
+            dc,
+            "City not found. Check the spelling and try again.",
+            &rect(24, 158, 416, 176),
+            LEFT,
+            EMBER,
+            state.f_small,
+        );
+    } else if let Some(ref city) = state.location_city {
+        let saved_str = format!("Currently: {}", city);
+        text(
+            dc,
+            &saved_str,
+            &rect(24, 158, 416, 176),
+            LEFT,
+            TEXT_MUTED,
+            state.f_small,
+        );
+    }
 
     let set_rc = r_loc_set_btn();
     solid_round(
@@ -1842,13 +1790,13 @@ unsafe fn draw_location_page(dc: Handle, state: &State) {
     text(dc, "Set location", &set_rc, CENTER, INK, state.f_value);
 
     let clear_rc = r_loc_clear_btn();
-    if state.hovered == HIT_CLEAR_LOC {
-        solid_round(dc, &clear_rc, 9, SURFACE);
-    }
-    outline_round(dc, &clear_rc, 9, SURFACE_HI, 1);
-    text(dc, "Clear", &clear_rc, CENTER, TEXT, state.f_label);
-
-    if state.location_lat.is_none() {
+    if state.location_lat.is_some() {
+        if state.hovered == HIT_CLEAR_LOC {
+            solid_round(dc, &clear_rc, 9, SURFACE);
+        }
+        outline_round(dc, &clear_rc, 9, SURFACE_HI, 1);
+        text(dc, "Clear", &clear_rc, CENTER, TEXT, state.f_label);
+    } else {
         // Dim the Clear button when there is nothing to clear.
         solid_round(dc, &clear_rc, 9, rgb(BG_TOP.0, BG_TOP.1, BG_TOP.2));
         text(dc, "Clear", &clear_rc, CENTER, TEXT_MUTED, state.f_label);

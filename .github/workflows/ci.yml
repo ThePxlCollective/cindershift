@@ -103,8 +103,12 @@ jobs:
         with:
           components: rustfmt, clippy
 
-      - name: Install X11 and XRandR dev libraries
-        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxrandr-dev
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libx11-dev libxrandr-dev \
+            libgtk-3-dev libgdk-pixbuf2.0-dev libglib2.0-dev
 
       - name: Cache cargo registry
         uses: actions/cache@v4
