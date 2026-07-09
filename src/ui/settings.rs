@@ -13,7 +13,7 @@
 //! red-mode swatches turn a red mode on in the running app with a click.
 
 use crate::config::Config;
-use crate::hotkeys::{Action, Bindings, KeyCombo};
+use crate::hotkeys::{Action, Bindings, KeyCombo, MouseButton, Trigger};
 use crate::schedule::{target_at, Curve, ScreenTarget};
 use std::ffi::c_void;
 use std::mem;
@@ -37,6 +37,8 @@ const WM_ERASEBKGND: u32 = 0x0014;
 const WM_MOUSEMOVE: u32 = 0x0200;
 const WM_LBUTTONDOWN: u32 = 0x0201;
 const WM_LBUTTONUP: u32 = 0x0202;
+const WM_MBUTTONDOWN: u32 = 0x0207;
+const WM_XBUTTONDOWN: u32 = 0x020B;
 const WM_NCLBUTTONDOWN: u32 = 0x00A1;
 const WM_KEYDOWN: u32 = 0x0100;
 const WM_TIMER: u32 = 0x0113;
@@ -523,6 +525,21 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_KEYDOWN => {
             on_key_down(hwnd, wp as u32);
+            0
+        }
+        WM_MBUTTONDOWN => {
+            on_mouse_button_capture(hwnd, MouseButton::Middle);
+            0
+        }
+        WM_XBUTTONDOWN => {
+            // High word of WPARAM carries the X button index (1 = X1, 2 = X2).
+            let which = (wp >> 16) as u16;
+            let btn = if which == 2 {
+                MouseButton::X2
+            } else {
+                MouseButton::X1
+            };
+            on_mouse_button_capture(hwnd, btn);
             0
         }
         WM_TIMER => {
@@ -1061,7 +1078,28 @@ unsafe fn on_key_down(hwnd: HWND, vk: u32) {
         shift: GetKeyState(VK_SHIFT) < 0,
         vk,
     };
-    state.bindings.set(Action::all()[index], combo);
+    state
+        .bindings
+        .set(Action::all()[index], Trigger::Key(combo));
+    save_bindings(state);
+    state.capturing = None;
+    repaint(hwnd);
+}
+
+/// A mouse-button press while a binding cell is armed sets a mouse trigger.
+/// Only fires for Middle / X1 / X2 (the side/extra buttons).
+unsafe fn on_mouse_button_capture(hwnd: HWND, btn: MouseButton) {
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut State;
+    if ptr.is_null() {
+        return;
+    }
+    let state = &mut *ptr;
+    let Some(index) = state.capturing else {
+        return;
+    };
+    state
+        .bindings
+        .set(Action::all()[index], Trigger::Mouse(btn));
     save_bindings(state);
     state.capturing = None;
     repaint(hwnd);
@@ -1662,9 +1700,9 @@ unsafe fn draw_bindings(dc: Handle, state: &State) {
         solid_round(dc, &cell, 8, bg);
 
         let (label, color) = if capturing {
-            ("Press keys...".to_string(), INK)
-        } else if let Some(combo) = bound {
-            (combo.label(), TEXT)
+            ("Key or side button...".to_string(), INK)
+        } else if let Some(trigger) = bound {
+            (trigger.label(), TEXT)
         } else {
             ("Click to set".to_string(), TEXT_MUTED)
         };
@@ -1680,7 +1718,7 @@ unsafe fn draw_bindings(dc: Handle, state: &State) {
     let hint_y = BIND_TOP + 5 * BIND_ROW_H + 4;
     text(
         dc,
-        "Click a shortcut, then press the keys. Esc cancels.",
+        "Click a shortcut, then press a key combo or a side/middle mouse button. Esc cancels.",
         &rect(24, hint_y, 416, hint_y + 18),
         LEFT,
         TEXT_MUTED,

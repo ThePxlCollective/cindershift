@@ -65,11 +65,11 @@ pub fn request_rebind() {}
 mod windows {
     use crate::config::Config;
     use crate::display::{self, Display};
-    use crate::hotkeys::Action;
+    use crate::hotkeys::{Action, MouseButton, Trigger};
     use crate::redmode::RedMode;
     use crate::schedule::{location_curves, target_at, Curve};
     use std::ffi::c_void;
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
     type Handle = *mut c_void;
 
@@ -85,14 +85,22 @@ mod windows {
     // Last warmth applied by the schedule cycle; used to detect significant shifts
     // that should trigger the transition overlay.
     static PREV_CYCLE_WARMTH: AtomicU32 = AtomicU32::new(0);
+    // Handle for the low-level mouse hook, stored as usize (HHOOK is a pointer).
+    static MOUSE_HOOK: AtomicUsize = AtomicUsize::new(0);
 
     // Private messages the settings window posts to the run loop. WM_APP is the
     // base for app-defined messages. SET_MODE carries a RedMode index in WPARAM;
     // SUSPEND drops the hotkeys so the bindings panel can capture any combo;
     // REBIND re-reads the config and re-registers them.
+    // MOUSE_BUTTON carries a MouseButton::code() in WPARAM, posted by the hook.
     const WM_APP_SET_MODE: u32 = 0x8000 + 1;
     const WM_APP_SUSPEND: u32 = 0x8000 + 2;
     const WM_APP_REBIND: u32 = 0x8000 + 3;
+    const WM_APP_MOUSE_BUTTON: u32 = 0x8000 + 4;
+
+    const WH_MOUSE_LL: i32 = 14;
+    const WM_MBUTTONDOWN: u32 = 0x0207;
+    const WM_XBUTTONDOWN: u32 = 0x020B;
 
     /// Ask the running app to switch red mode by index. Posted from the settings
     /// window; picked up by the run loop below. Does nothing if nothing is running.
@@ -196,6 +204,18 @@ mod windows {
         milliseconds: u16,
     }
 
+    /// Matches Windows MSLLHOOKSTRUCT (low-level mouse hook extra info).
+    #[repr(C)]
+    #[allow(clippy::upper_case_acronyms)]
+    struct MSLLHOOKSTRUCT {
+        pt_x: i32,
+        pt_y: i32,
+        mouse_data: u32,
+        flags: u32,
+        time: u32,
+        extra_info: usize,
+    }
+
     #[link(name = "user32")]
     #[allow(clashing_extern_declarations)]
     extern "system" {
@@ -207,6 +227,47 @@ mod windows {
         fn SetTimer(window: Handle, id: usize, elapse: u32, callback: *const c_void) -> usize;
         fn KillTimer(window: Handle, id: usize) -> i32;
         fn PostThreadMessageW(id: u32, msg: u32, w_param: usize, l_param: isize) -> i32;
+        fn SetWindowsHookExW(
+            hook_type: i32,
+            proc: unsafe extern "system" fn(i32, usize, isize) -> isize,
+            module: Handle,
+            thread_id: u32,
+        ) -> Handle;
+        fn UnhookWindowsHookEx(hook: Handle) -> i32;
+        fn CallNextHookEx(hook: Handle, code: i32, w_param: usize, l_param: isize) -> isize;
+    }
+
+    /// Low-level mouse hook. Posts `WM_APP_MOUSE_BUTTON` with the button code to
+    /// the runtime thread so the message loop can fire the bound action.
+    unsafe extern "system" fn mouse_hook_proc(code: i32, w_param: usize, l_param: isize) -> isize {
+        if code >= 0 {
+            let msg = w_param as u32;
+            let button_code = match msg {
+                WM_XBUTTONDOWN => {
+                    let ms = &*(l_param as *const MSLLHOOKSTRUCT);
+                    let which = (ms.mouse_data >> 16) as u16;
+                    if which == 2 {
+                        Some(2u32)
+                    } else {
+                        Some(1)
+                    } // X2=2, X1=1
+                }
+                WM_MBUTTONDOWN => Some(3),
+                _ => None,
+            };
+            if let Some(code) = button_code {
+                let tid = RUNTIME_TID.load(Ordering::SeqCst);
+                if tid != 0 {
+                    PostThreadMessageW(tid, WM_APP_MOUSE_BUTTON, code as usize, 0);
+                }
+            }
+        }
+        CallNextHookEx(
+            MOUSE_HOOK.load(Ordering::SeqCst) as Handle,
+            code,
+            w_param,
+            l_param,
+        )
     }
 
     #[link(name = "kernel32")]
@@ -243,6 +304,11 @@ mod windows {
         apply_cycle(&mut display, &config, bright_trim, warm_trim);
         // SAFETY: a thread timer that posts WM_TIMER onto this queue every minute.
         let timer = unsafe { SetTimer(std::ptr::null_mut(), 0, CYCLE_MS, std::ptr::null()) };
+
+        // Low-level mouse hook to receive side/middle button events for bindings.
+        let hook =
+            unsafe { SetWindowsHookExW(WH_MOUSE_LL, mouse_hook_proc, std::ptr::null_mut(), 0) };
+        MOUSE_HOOK.store(hook as usize, Ordering::SeqCst);
 
         println!("Cindershift is running. Warmth and brightness follow the time of day.");
         println!("Shortcuts are set in the bindings panel (the gear in Settings).");
@@ -301,6 +367,26 @@ mod windows {
                     config = Config::load();
                     hotkeys = register_bindings(&config);
                 }
+                WM_APP_MOUSE_BUTTON => {
+                    if let Some(btn) = MouseButton::from_code(message.w_param as u32) {
+                        // Find any action bound to this mouse button and fire it.
+                        if let Some(&(action, _)) = config
+                            .bindings
+                            .entries()
+                            .iter()
+                            .find(|(_, t)| *t == Trigger::Mouse(btn))
+                        {
+                            dispatch(
+                                action,
+                                &mut display,
+                                &mut config,
+                                &mut mode,
+                                &mut bright_trim,
+                                &mut warm_trim,
+                            );
+                        }
+                    }
+                }
                 WM_TIMER => {
                     config = Config::load();
                     apply_cycle(&mut display, &config, bright_trim, warm_trim);
@@ -312,10 +398,14 @@ mod windows {
         // We are leaving the loop; forget our thread id so nothing posts to it.
         RUNTIME_TID.store(0, Ordering::SeqCst);
 
-        // SAFETY: stop the timer and release every hotkey we registered.
+        // SAFETY: stop the timer, release hotkeys, and remove the mouse hook.
         unsafe {
             KillTimer(std::ptr::null_mut(), timer);
             UnregisterHotKey(std::ptr::null_mut(), ID_QUIT);
+            let hk = MOUSE_HOOK.swap(0, Ordering::SeqCst) as Handle;
+            if !hk.is_null() {
+                UnhookWindowsHookEx(hk);
+            }
         }
         unregister_bindings(&hotkeys);
         // Dropping the display clears the screen and cursor back to normal.
@@ -484,11 +574,15 @@ mod windows {
         apply_cycle(display, config, bright_trim, *trim);
     }
 
-    /// Register a global hotkey for each bound action, returning the id→action map
-    /// so the run loop can tell which action a hotkey message stands for.
+    /// Register a global hotkey for each key-bound action, returning the id→action
+    /// map so the run loop can tell which action a hotkey message stands for.
+    /// Mouse-bound actions are handled by the low-level hook, not registered here.
     fn register_bindings(config: &Config) -> Vec<(i32, Action)> {
         let mut map = Vec::new();
-        for (offset, (action, combo)) in config.bindings.entries().iter().enumerate() {
+        for (offset, (action, trigger)) in config.bindings.entries().iter().enumerate() {
+            let Trigger::Key(combo) = trigger else {
+                continue; // mouse bindings go through the hook
+            };
             let id = BIND_ID_BASE + offset as i32;
             // SAFETY: registering a global hotkey against this thread's queue.
             let ok = unsafe {

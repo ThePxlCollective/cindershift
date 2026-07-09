@@ -5,7 +5,7 @@
 //! defaults below are meant to feel good the moment the app is installed, before
 //! anyone opens the settings.
 
-use crate::hotkeys::{Action, Bindings, KeyCombo};
+use crate::hotkeys::{Action, Bindings, KeyCombo, MouseButton, Trigger};
 use crate::schedule::Curve;
 use serde::{Deserialize, Serialize};
 
@@ -66,7 +66,10 @@ struct ConfigFile {
     animations: bool,
 }
 
-/// One key binding on disk: which action, and the combo that fires it.
+/// One binding on disk: which action, and what fires it.
+///
+/// Key bindings use `vk` (non-zero) with optional modifier booleans.
+/// Mouse bindings use `mouse` (a short string id: "middle", "x1", "x2").
 #[derive(Serialize, Deserialize)]
 struct BindingRow {
     action: String,
@@ -76,7 +79,10 @@ struct BindingRow {
     alt: bool,
     #[serde(default)]
     shift: bool,
+    #[serde(default)]
     vk: u32,
+    #[serde(default)]
+    mouse: Option<String>,
 }
 
 impl Config {
@@ -102,17 +108,27 @@ impl Config {
             Some(rows) => {
                 let mut b = Bindings::empty();
                 for r in rows {
-                    if let Some(action) = Action::from_id(&r.action) {
-                        b.set(
-                            action,
-                            KeyCombo {
-                                ctrl: r.ctrl,
-                                alt: r.alt,
-                                shift: r.shift,
-                                vk: r.vk,
-                            },
-                        );
-                    }
+                    let Some(action) = Action::from_id(&r.action) else {
+                        continue;
+                    };
+                    let trigger = if let Some(ref ms) = r.mouse {
+                        // Mouse binding: look up the button id.
+                        let Some(btn) = MouseButton::from_id(ms) else {
+                            continue;
+                        };
+                        Trigger::Mouse(btn)
+                    } else if r.vk != 0 {
+                        // Key binding: vk=0 is reserved and means "not set".
+                        Trigger::Key(KeyCombo {
+                            ctrl: r.ctrl,
+                            alt: r.alt,
+                            shift: r.shift,
+                            vk: r.vk,
+                        })
+                    } else {
+                        continue;
+                    };
+                    b.set(action, trigger);
                 }
                 b
             }
@@ -185,12 +201,23 @@ impl Config {
                 self.bindings
                     .entries()
                     .iter()
-                    .map(|(a, c)| BindingRow {
-                        action: a.id().to_string(),
-                        ctrl: c.ctrl,
-                        alt: c.alt,
-                        shift: c.shift,
-                        vk: c.vk,
+                    .map(|(a, t)| match t {
+                        Trigger::Key(c) => BindingRow {
+                            action: a.id().to_string(),
+                            ctrl: c.ctrl,
+                            alt: c.alt,
+                            shift: c.shift,
+                            vk: c.vk,
+                            mouse: None,
+                        },
+                        Trigger::Mouse(b) => BindingRow {
+                            action: a.id().to_string(),
+                            ctrl: false,
+                            alt: false,
+                            shift: false,
+                            vk: 0,
+                            mouse: Some(b.id().to_string()),
+                        },
                     })
                     .collect(),
             ),
@@ -233,12 +260,12 @@ mod tests {
         let original = Config::default();
         let text = original.to_toml_str().expect("serializes");
         let loaded = Config::from_toml_str(&text).expect("parses");
-        for (action, combo) in original.bindings.entries() {
-            let loaded_combo = loaded
+        for (action, trigger) in original.bindings.entries() {
+            let loaded_trigger = loaded
                 .bindings
                 .get(*action)
                 .expect("every default binding should survive the round trip");
-            assert_eq!(*combo, loaded_combo);
+            assert_eq!(*trigger, loaded_trigger);
         }
     }
 
