@@ -1,0 +1,90 @@
+name: Release
+
+# Triggered by pushing a version tag such as v0.2.0.
+# Creates a draft GitHub release so the author can review artifacts before
+# publishing. Only the Windows binary is attached right now — macOS and Linux
+# are in the release notes as "not yet packaged".
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-windows:
+    name: Windows release binary
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: release-windows-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: release-windows-
+
+      - name: Build release binary
+        run: cargo build --release --workspace
+
+      - name: Run tests (verify nothing broke at release tag)
+        run: cargo test --workspace
+
+      - name: Name and checksum the binary
+        shell: pwsh
+        run: |
+          $src  = "target\release\cindershift.exe"
+          $dest = "cindershift-windows-x86_64.exe"
+          Copy-Item $src $dest
+          $hash = (Get-FileHash $dest -Algorithm SHA256).Hash.ToLower()
+          "$hash  $dest" | Out-File -Encoding utf8NoBOM "$dest.sha256"
+          Write-Host "SHA256: $hash"
+
+      - name: Report binary size
+        shell: pwsh
+        run: |
+          $mb = (Get-Item "cindershift-windows-x86_64.exe").Length / 1MB
+          Write-Host "Binary: $([math]::Round($mb, 2)) MB"
+          if ($mb -gt 10) {
+            Write-Host "::warning::Binary exceeds 10 MB budget"
+          }
+
+      - name: Create draft GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          generate_release_notes: true
+          files: |
+            cindershift-windows-x86_64.exe
+            cindershift-windows-x86_64.exe.sha256
+          body: |
+            ## Platform availability
+
+            | Platform | Status |
+            |---|---|
+            | Windows x86-64 | ✅ Ready — see artifacts below |
+            | macOS | Implemented, not yet smoke-tested |
+            | Linux (X11) | Implemented, not yet smoke-tested |
+
+            ## Install
+
+            1. Download `cindershift-windows-x86_64.exe`.
+            2. Verify the SHA256 checksum against `cindershift-windows-x86_64.exe.sha256`.
+            3. Run `cindershift install` to copy the binary to a stable location and enable autostart.
+
+            ## Verify checksum (PowerShell)
+
+            ```powershell
+            $expected = (Get-Content cindershift-windows-x86_64.exe.sha256).Split()[0]
+            $actual   = (Get-FileHash cindershift-windows-x86_64.exe -Algorithm SHA256).Hash.ToLower()
+            if ($expected -eq $actual) { "OK" } else { "MISMATCH" }
+            ```

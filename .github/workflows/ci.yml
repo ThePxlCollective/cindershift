@@ -91,8 +91,7 @@ jobs:
       - name: Build release
         run: cargo build --release --workspace
 
-  # Linux: compile-check only (runtime features not implemented)
-  # This job verifies the cross-platform stubs compile correctly.
+  # Linux: compile-check only (not smoke-tested; XRandR runtime not verified)
   linux:
     name: Linux (stable, compile-check)
     runs-on: ubuntu-latest
@@ -103,6 +102,9 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+
+      - name: Install X11 and XRandR dev libraries
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxrandr-dev
 
       - name: Cache cargo registry
         uses: actions/cache@v4
@@ -120,7 +122,7 @@ jobs:
       - name: Clippy (deny warnings)
         run: cargo clippy -- -D warnings
 
-      - name: Run tests (pure Rust only; display stubs do nothing)
+      - name: Run tests (pure Rust only; display tests require a live X server)
         run: cargo test --workspace
 
       - name: Build release
