@@ -319,31 +319,64 @@ unsafe fn show_menu(hwnd: HWND) {
     DestroyMenu(hmenu);
 }
 
-/// An orange filled circle for the notification area icon. Uses AND+XOR bitmaps:
-/// AND=0 draws the XOR color, AND=1 leaves the pixel transparent. Two bytes per
-/// row for the 16px-wide AND mask (word-aligned as Windows requires).
+/// Mountain-range silhouette with a sun peeking above the centre peak.
+/// 32×32 fully-opaque (AND mask all zero). Sky fades from deep night-blue at
+/// the top to warm amber near the horizon; a warm glow radiates from the sun.
 unsafe fn make_icon(instance: HINSTANCE) -> HICON {
-    const S: i32 = 16;
-    const CX: f32 = 7.5;
-    const CY: f32 = 7.5;
-    const R: f32 = 6.5;
+    const S: i32 = 32;
+    // AND mask all 0 = fully opaque (4 bytes per row × 32 rows = 128 bytes).
+    let and_mask = [0u8; 128];
+    let mut xor_mask = [0u8; (S * S * 4) as usize]; // BGRA
 
-    let mut and_mask = [0xFFu8; 32]; // all transparent to start
-    let mut xor_mask = [0u8; 256 * 4]; // BGRA, one u32 per pixel
+    // Mountain profile: for each x column (0..S), the y pixel where the
+    // mountain silhouette begins (pixels at or below this are mountain).
+    const PROFILE: [i32; 32] = [
+        28, 26, 23, 20, 18, 15, 12, 9, 10, 12, 15, 18, 21, 18, 13, 8, 5, 8, 12, 15, 18, 19, 18, 15,
+        12, 15, 19, 22, 25, 28, 31, 32,
+    ];
+
+    // Sun: centre (16.0, 4.5), radius 5.8
+    let sun_cx: f32 = 16.0;
+    let sun_cy: f32 = 4.5;
+    let sun_r: f32 = 5.8;
+    let glow_r: f32 = sun_r * 2.6;
 
     for y in 0..S {
         for x in 0..S {
-            let dx = x as f32 + 0.5 - CX;
-            let dy = y as f32 + 0.5 - CY;
-            if dx * dx + dy * dy <= R * R {
-                let byte_idx = (y * 2 + x / 8) as usize;
-                let bit = 7 - (x % 8); // MSB = leftmost pixel
-                and_mask[byte_idx] &= !(1u8 << bit);
-                let px = ((y * S + x) * 4) as usize;
-                xor_mask[px] = 40; // B
-                xor_mask[px + 1] = 120; // G
-                xor_mask[px + 2] = 230; // R  → warm amber-orange
-            }
+            let mtn = PROFILE[x as usize];
+            let dx = x as f32 + 0.5 - sun_cx;
+            let dy = y as f32 + 0.5 - sun_cy;
+            let dist = (dx * dx + dy * dy).sqrt();
+
+            let (r, g, b) = if y >= mtn {
+                // Mountain silhouette: dark blue-slate
+                (18u8, 20u8, 34u8)
+            } else if dist <= sun_r {
+                // Sun disc: amber-gold, slightly cooler at the edge
+                let e = dist / sun_r;
+                (
+                    (255.0 - e * 22.0) as u8,
+                    (172.0 - e * 52.0) as u8,
+                    (48.0 - e * 32.0) as u8,
+                )
+            } else {
+                // Sky: deep night-blue at top → warm amber near the mountains
+                let t = (y as f32 / S as f32).clamp(0.0, 1.0);
+                let br = (14.0 + t * 66.0) as u8;
+                let bg = (16.0 + t * 25.0) as u8;
+                let bb = (36.0 - t * 14.0) as u8;
+                // Add a warm glow halo around the sun
+                let glow = ((1.0 - dist / glow_r).max(0.0)).powi(2);
+                let r = (br as f32 * (1.0 - glow * 0.55) + 175.0 * glow * 0.55) as u8;
+                let g = (bg as f32 * (1.0 - glow * 0.38) + 95.0 * glow * 0.38) as u8;
+                let b = (bb as f32 * (1.0 - glow * 0.22) + 32.0 * glow * 0.22) as u8;
+                (r, g, b)
+            };
+
+            let px = ((y * S + x) * 4) as usize;
+            xor_mask[px] = b;
+            xor_mask[px + 1] = g;
+            xor_mask[px + 2] = r;
         }
     }
 

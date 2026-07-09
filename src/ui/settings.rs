@@ -391,6 +391,13 @@ extern "system" {
     fn CreateRoundRectRgn(l: i32, t: i32, r: i32, b: i32, ew: i32, eh: i32) -> Handle;
     fn MoveToEx(dc: Handle, x: i32, y: i32, prev: *mut c_void) -> BOOL;
     fn LineTo(dc: Handle, x: i32, y: i32) -> BOOL;
+    fn Polygon(dc: Handle, pts: *const GdiPoint, count: i32) -> BOOL;
+}
+
+#[repr(C)]
+struct GdiPoint {
+    x: i32,
+    y: i32,
 }
 
 #[link(name = "user32")]
@@ -1317,6 +1324,9 @@ unsafe fn draw_card(dc: Handle, state: &State) {
         GRADIENT_FILL_RECT_V,
     );
 
+    // Mountain silhouette in the header — drawn on every page.
+    draw_header_mountains(dc);
+
     // Secondary pages sit over the same card background.
     if state.page == PAGE_BINDINGS {
         draw_bindings(dc, state);
@@ -1837,6 +1847,60 @@ unsafe fn draw_location_page(dc: Handle, state: &State) {
 }
 
 // ── Draw helpers ─────────────────────────────────────────────────────────────
+
+// Mountain silhouette layers drawn at the bottom of the header area (y=0..52).
+// Two layers give a sense of depth: a lighter distant range and a darker
+// near range. Both sit between y≈28 and y=52, well below the title text.
+unsafe fn draw_header_mountains(dc: Handle) {
+    let old_pen = SelectObject(dc, GetStockObject(NULL_PEN));
+
+    // Far range — slightly lighter, more blue-tinted
+    let far_pts = [
+        GdiPoint { x: 0, y: 52 },
+        GdiPoint { x: 0, y: 46 },
+        GdiPoint { x: 52, y: 39 },
+        GdiPoint { x: 94, y: 33 },
+        GdiPoint { x: 134, y: 40 },
+        GdiPoint { x: 174, y: 30 },
+        GdiPoint { x: 218, y: 37 },
+        GdiPoint { x: 262, y: 28 },
+        GdiPoint { x: 308, y: 35 },
+        GdiPoint { x: 354, y: 41 },
+        GdiPoint { x: 402, y: 44 },
+        GdiPoint { x: 440, y: 47 },
+        GdiPoint { x: 440, y: 52 },
+    ];
+    let far_brush = CreateSolidBrush(rgb(23, 27, 44));
+    let old_brush = SelectObject(dc, far_brush);
+    Polygon(dc, far_pts.as_ptr(), far_pts.len() as i32);
+    SelectObject(dc, old_brush);
+    DeleteObject(far_brush);
+
+    // Near range — darker, more prominent foreground
+    let near_pts = [
+        GdiPoint { x: 0, y: 52 },
+        GdiPoint { x: 0, y: 50 },
+        GdiPoint { x: 44, y: 46 },
+        GdiPoint { x: 88, y: 41 },
+        GdiPoint { x: 128, y: 47 },
+        GdiPoint { x: 164, y: 38 },
+        GdiPoint { x: 204, y: 43 },
+        GdiPoint { x: 248, y: 35 },
+        GdiPoint { x: 292, y: 42 },
+        GdiPoint { x: 338, y: 47 },
+        GdiPoint { x: 384, y: 49 },
+        GdiPoint { x: 440, y: 51 },
+        GdiPoint { x: 440, y: 52 },
+    ];
+    let near_brush = CreateSolidBrush(rgb(14, 16, 26));
+    let old_brush = SelectObject(dc, near_brush);
+    Polygon(dc, near_pts.as_ptr(), near_pts.len() as i32);
+    SelectObject(dc, old_brush);
+    DeleteObject(near_brush);
+
+    SelectObject(dc, old_pen);
+}
+
 unsafe fn solid_round(dc: Handle, rc: &Rect, radius: i32, color: u32) {
     let brush = CreateSolidBrush(color);
     let old_pen = SelectObject(dc, GetStockObject(NULL_PEN));
