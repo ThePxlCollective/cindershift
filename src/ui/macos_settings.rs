@@ -164,13 +164,6 @@ impl NSRect {
     }
 }
 
-unsafe fn ns_rect(r: NSRect) -> Id {
-    // NSMakeRect returns NSRect by value — we pass the components individually
-    // and NSRect is #[repr(C)], so Rust lays it out identically to the C struct.
-    // We use it for init calls that take (NSRect, ...) parameters.
-    std::mem::transmute(r)
-}
-
 // Create an NSString from a Rust &str.
 unsafe fn nsstr(s: &str) -> Id {
     let cls = cls("NSString");
@@ -365,7 +358,7 @@ pub fn open() {
     // changes are committed when they click OK.
     //
     // For a full NSWindow implementation, integrate with NSApplicationMain.
-    open_cocoa_panel(state);
+    unsafe { open_cocoa_panel(state) };
 }
 
 unsafe fn open_cocoa_panel(state: Arc<Mutex<WinState>>) {

@@ -247,13 +247,13 @@ mod linux {
             gtk::glib::timeout_add_seconds_local(60, move || {
                 if QUIT.load(Ordering::SeqCst) {
                     gtk::main_quit();
-                    return gtk::glib::Continue(false);
+                    return gtk::glib::ControlFlow::Break(());
                 }
                 if let Some(ref mut d) = *d_ref.borrow_mut() {
                     let config = Config::load();
                     apply_cycle(d, &config);
                 }
-                gtk::glib::Continue(true)
+                gtk::glib::ControlFlow::Continue(())
             });
         }
 
@@ -261,15 +261,12 @@ mod linux {
         gtk::glib::timeout_add_seconds_local(1, move || {
             if QUIT.load(Ordering::SeqCst) {
                 gtk::main_quit();
-                gtk::glib::Continue(false)
+                gtk::glib::ControlFlow::Break(())
             } else {
-                gtk::glib::Continue(true)
+                gtk::glib::ControlFlow::Continue(())
             }
         });
 
-        // System tray icon (gtk::StatusIcon — deprecated since GTK 3.14 but
-        // still widely supported on X11 desktops).
-        #[allow(deprecated)]
         let _tray = build_tray_icon();
 
         println!("Cindershift is running. Warmth and brightness follow the time of day.");
@@ -301,49 +298,9 @@ mod linux {
         unsafe { signal(signum, handler) };
     }
 
-    // Build a deprecated StatusIcon for system trays that support it.
-    // Falls back gracefully if the tray is not available.
-    #[allow(deprecated)]
-    fn build_tray_icon() -> Option<gtk::StatusIcon> {
-        let icon = gtk::StatusIcon::new();
-        icon.set_title("Cindershift");
-        icon.set_tooltip_text(Some("Cindershift"));
-        // Use a generic icon name that should be available on most themes.
-        icon.set_from_icon_name(Some("display-brightness-symbolic"));
-        if !icon.is_visible() {
-            // Try a fallback icon name.
-            icon.set_from_icon_name(Some("weather-clear-symbolic"));
-        }
-
-        // Right-click menu.
-        icon.connect_popup_menu(|_, _button, _time| {
-            let menu = gtk::Menu::new();
-
-            let settings_item = gtk::MenuItem::with_label("Settings");
-            settings_item.connect_activate(|_| {
-                crate::ui::settings::open();
-            });
-            menu.append(&settings_item);
-
-            let sep = gtk::SeparatorMenuItem::new();
-            menu.append(&sep);
-
-            let quit_item = gtk::MenuItem::with_label("Quit");
-            quit_item.connect_activate(|_| {
-                gtk::main_quit();
-            });
-            menu.append(&quit_item);
-
-            menu.show_all();
-            menu.popup_at_pointer(None);
-        });
-
-        // Left-click opens settings.
-        icon.connect_activate(|_| {
-            crate::ui::settings::open();
-        });
-
-        Some(icon)
+    // StatusIcon was removed from gtk-rs 0.18; tray support on Linux is TODO.
+    fn build_tray_icon() -> Option<()> {
+        None
     }
 
     // Headless fallback when GTK is not available (e.g. server / Wayland-only).

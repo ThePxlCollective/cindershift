@@ -222,7 +222,7 @@ fn build_window(state: Rc<RefCell<State>>, standalone: bool) {
             let win = window.clone();
             let s2 = standalone;
             close_btn.connect_clicked(move |_| {
-                win.destroy();
+                unsafe { win.destroy() };
                 if s2 {
                     gtk::main_quit();
                 }
@@ -244,7 +244,7 @@ fn build_window(state: Rc<RefCell<State>>, standalone: bool) {
 
     let mode_row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     let day_radio = gtk::RadioButton::with_label("Day cycle");
-    let const_radio = gtk::RadioButton::from_widget_with_label(&day_radio, "Constant");
+    let const_radio = gtk::RadioButton::with_label_from_widget(&day_radio, "Constant");
     if state.borrow().day_cycle {
         day_radio.set_active(true);
     } else {
@@ -368,7 +368,7 @@ fn build_window(state: Rc<RefCell<State>>, standalone: bool) {
         for (i, (name, &color)) in NAMES.iter().zip(COLORS.iter()).enumerate() {
             let radio = match &first_radio {
                 None => gtk::RadioButton::with_label(name),
-                Some(r) => gtk::RadioButton::from_widget_with_label(r, name),
+                Some(r) => gtk::RadioButton::with_label_from_widget(r, name),
             };
             if first_radio.is_none() {
                 first_radio = Some(radio.clone());
@@ -382,7 +382,7 @@ fn build_window(state: Rc<RefCell<State>>, standalone: bool) {
                 cr.set_source_rgb(r, g, b);
                 cr.arc(10.0, 10.0, 8.0, 0.0, std::f64::consts::TAU);
                 let _ = cr.fill();
-                gtk::Inhibit(false)
+                gtk::glib::Propagation::Proceed
             });
 
             let vbox = gtk::Box::new(gtk::Orientation::Vertical, 2);
@@ -473,7 +473,7 @@ fn build_window(state: Rc<RefCell<State>>, standalone: bool) {
         let s2 = standalone;
         save_btn.connect_clicked(move |_| {
             s.borrow().commit();
-            win.destroy();
+            unsafe { win.destroy() };
             if s2 {
                 gtk::main_quit();
             }
@@ -483,7 +483,7 @@ fn build_window(state: Rc<RefCell<State>>, standalone: bool) {
         let win = window.clone();
         let s2 = standalone;
         cancel_btn.connect_clicked(move |_| {
-            win.destroy();
+            unsafe { win.destroy() };
             if s2 {
                 gtk::main_quit();
             }
@@ -495,7 +495,7 @@ fn build_window(state: Rc<RefCell<State>>, standalone: bool) {
             if s2 {
                 gtk::main_quit();
             }
-            gtk::Inhibit(false)
+            gtk::glib::Propagation::Proceed
         });
     }
 }
@@ -552,7 +552,7 @@ fn show_location_dialog(
 
     let resp = dialog.run();
     let text = entry.text().to_string();
-    dialog.destroy();
+    unsafe { dialog.destroy() };
 
     match resp {
         gtk::ResponseType::Accept => {
@@ -581,7 +581,7 @@ fn show_location_dialog(
                             ),
                         );
                         err.run();
-                        err.destroy();
+                        unsafe { err.destroy() };
                     }
                 }
             }
@@ -684,7 +684,7 @@ fn show_bindings_dialog(parent: &gtk::Window, state: Rc<RefCell<State>>) {
     area.pack_start(&grid, true, true, 0);
     dialog.show_all();
     dialog.run();
-    dialog.destroy();
+    unsafe { dialog.destroy() };
 }
 
 // ── Key combo capture dialog ──────────────────────────────────────────────────
@@ -730,11 +730,11 @@ fn capture_combo(parent: &gtk::Dialog) -> Option<Trigger> {
             if let Some(d) = dlg_weak.upgrade() {
                 d.response(gtk::ResponseType::Cancel);
             }
-            return gtk::Inhibit(true);
+            return gtk::glib::Propagation::Stop;
         }
 
         if MODIFIERS.contains(&kv) {
-            return gtk::Inhibit(false);
+            return gtk::glib::Propagation::Proceed;
         }
 
         let mods = event.state();
@@ -749,11 +749,11 @@ fn capture_combo(parent: &gtk::Dialog) -> Option<Trigger> {
         if let Some(d) = dlg_weak.upgrade() {
             d.response(gtk::ResponseType::Accept);
         }
-        gtk::Inhibit(true)
+        gtk::glib::Propagation::Stop
     });
 
     let resp = dlg.run();
-    dlg.destroy();
+    unsafe { dlg.destroy() };
 
     if resp == gtk::ResponseType::Accept {
         captured.borrow().clone()
