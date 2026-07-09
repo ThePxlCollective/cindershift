@@ -66,6 +66,7 @@ mod windows {
     use crate::config::Config;
     use crate::display::{self, Display};
     use crate::hotkeys::{Action, MouseButton, Trigger};
+    use crate::platform::{HotkeyAdapter, WindowsHotkeys, WindowsTray};
     use crate::redmode::RedMode;
     use crate::schedule::{location_curves, target_at, Curve};
     use std::ffi::c_void;
@@ -149,10 +150,8 @@ mod windows {
         RUNTIME_TID.load(Ordering::SeqCst) != 0
     }
 
-    // Quit is a fixed built-in hotkey (Ctrl+Alt+Q), not rebindable, so there is
-    // always a way out. The rebindable action hotkeys get ids from BIND_ID_BASE up.
+    // Quit is a fixed built-in hotkey (Ctrl+Alt+Q), not rebindable.
     const ID_QUIT: i32 = 1;
-    const BIND_ID_BASE: i32 = 100;
 
     const MOD_ALT: u32 = 0x0001;
     const MOD_CONTROL: u32 = 0x0002;
@@ -220,13 +219,13 @@ mod windows {
     #[allow(clashing_extern_declarations)]
     extern "system" {
         fn RegisterHotKey(window: Handle, id: i32, modifiers: u32, key: u32) -> i32;
-        fn UnregisterHotKey(window: Handle, id: i32) -> i32;
         fn GetMessageW(message: *mut Message, window: Handle, min: u32, max: u32) -> i32;
         fn TranslateMessage(message: *const Message) -> i32;
         fn DispatchMessageW(message: *const Message) -> isize;
         fn SetTimer(window: Handle, id: usize, elapse: u32, callback: *const c_void) -> usize;
         fn KillTimer(window: Handle, id: usize) -> i32;
         fn PostThreadMessageW(id: u32, msg: u32, w_param: usize, l_param: isize) -> i32;
+        fn UnregisterHotKey(window: Handle, id: i32) -> i32;
         fn SetWindowsHookExW(
             hook_type: i32,
             proc: unsafe extern "system" fn(i32, usize, isize) -> isize,
@@ -292,7 +291,8 @@ mod windows {
                 VK_Q,
             )
         };
-        let mut hotkeys = register_bindings(&config);
+        let mut hotkeys = WindowsHotkeys::new();
+        hotkeys.register(&config.bindings);
 
         // Running nudges from the brightness and warmth hotkeys, folded into the
         // screen on top of the curve. These are the *same* warmth and brightness
@@ -314,7 +314,7 @@ mod windows {
         println!("Shortcuts are set in the bindings panel (the gear in Settings).");
         println!("  Ctrl+Alt+Q          quit and restore");
 
-        let _tray = crate::tray::Tray::install();
+        let _tray = WindowsTray::install();
 
         // Publish our thread id so the settings window can post us mode changes.
         RUNTIME_TID.store(unsafe { GetCurrentThreadId() }, Ordering::SeqCst);
@@ -338,7 +338,7 @@ mod windows {
                     if id == ID_QUIT {
                         break;
                     }
-                    if let Some(&(_, action)) = hotkeys.iter().find(|(i, _)| *i == id) {
+                    if let Some(action) = hotkeys.action_for_id(id) {
                         dispatch(
                             action,
                             &mut display,
@@ -358,14 +358,13 @@ mod windows {
                 }
                 // The bindings panel is open and wants every combo, so drop ours.
                 WM_APP_SUSPEND => {
-                    unregister_bindings(&hotkeys);
-                    hotkeys.clear();
+                    hotkeys.unregister();
                 }
                 // Rebind: re-read the config and re-register from it.
                 WM_APP_REBIND => {
-                    unregister_bindings(&hotkeys);
+                    hotkeys.unregister();
                     config = Config::load();
-                    hotkeys = register_bindings(&config);
+                    hotkeys.register(&config.bindings);
                 }
                 WM_APP_MOUSE_BUTTON => {
                     if let Some(btn) = MouseButton::from_code(message.w_param as u32) {
@@ -407,7 +406,7 @@ mod windows {
                 UnhookWindowsHookEx(hk);
             }
         }
-        unregister_bindings(&hotkeys);
+        hotkeys.unregister();
         // Dropping the display clears the screen and cursor back to normal.
         drop(display);
         println!("Cindershift stopped. Screen restored.");
@@ -572,40 +571,6 @@ mod windows {
             *trim = (*trim + step).clamp(-(WARM_MAX - WARM_MIN), WARM_MAX - WARM_MIN);
         }
         apply_cycle(display, config, bright_trim, *trim);
-    }
-
-    /// Register a global hotkey for each key-bound action, returning the id→action
-    /// map so the run loop can tell which action a hotkey message stands for.
-    /// Mouse-bound actions are handled by the low-level hook, not registered here.
-    fn register_bindings(config: &Config) -> Vec<(i32, Action)> {
-        let mut map = Vec::new();
-        for (offset, (action, trigger)) in config.bindings.entries().iter().enumerate() {
-            let Trigger::Key(combo) = trigger else {
-                continue; // mouse bindings go through the hook
-            };
-            let id = BIND_ID_BASE + offset as i32;
-            // SAFETY: registering a global hotkey against this thread's queue.
-            let ok = unsafe {
-                RegisterHotKey(
-                    std::ptr::null_mut(),
-                    id,
-                    combo.register_modifiers(),
-                    combo.vk,
-                ) != 0
-            };
-            if ok {
-                map.push((id, *action));
-            }
-        }
-        map
-    }
-
-    /// Release the hotkeys in a map built by `register_bindings`.
-    fn unregister_bindings(map: &[(i32, Action)]) {
-        for (id, _) in map {
-            // SAFETY: releasing a hotkey we registered on this thread.
-            unsafe { UnregisterHotKey(std::ptr::null_mut(), *id) };
-        }
     }
 
     /// The current local time as an hour from 0.0 to 24.0.

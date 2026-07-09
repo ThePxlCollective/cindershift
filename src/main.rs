@@ -17,6 +17,7 @@ mod config;
 mod display;
 mod hotkeys;
 mod overlay;
+mod platform;
 mod redmode;
 mod runtime;
 mod schedule;
@@ -26,6 +27,7 @@ mod tray;
 mod ui;
 
 use config::{Config, Location};
+use platform::{active_autostart, AutostartAdapter};
 use schedule::target_at;
 
 fn main() {
@@ -81,7 +83,7 @@ fn install_command() {
     }
 
     let path_str = install_path.to_string_lossy().into_owned();
-    if autostart::enable_path(&path_str) {
+    if active_autostart().enable_path(&path_str) {
         println!("Installed to {}", install_path.display());
         println!("Cindershift will launch automatically when you log in.");
     } else {
@@ -94,23 +96,24 @@ fn install_command() {
 }
 
 fn autostart_command(action: Option<&str>) {
+    let autostart = active_autostart();
     match action {
         Some("on") => {
-            if autostart::enable() {
+            if autostart.enable() {
                 println!("Autostart is on. Cindershift will launch when you log in.");
             } else {
                 println!("Could not turn autostart on.");
             }
         }
         Some("off") => {
-            if autostart::disable() {
+            if autostart.disable() {
                 println!("Autostart is off.");
             } else {
                 println!("Could not turn autostart off. It may already be off.");
             }
         }
         Some("status") | None => {
-            let state = if autostart::is_enabled() { "on" } else { "off" };
+            let state = if autostart.is_enabled() { "on" } else { "off" };
             println!("Autostart is {state}.");
         }
         Some(other) => {
