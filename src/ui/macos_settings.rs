@@ -202,8 +202,7 @@ unsafe fn str_from_textfield(field: Id) -> String {
 // Set the string value of an NSTextField.
 unsafe fn set_textfield(field: Id, s: &str) {
     let ns = nsstr(s);
-    let f: unsafe extern "C" fn(Id, SEL, Id) -> Id =
-        std::mem::transmute(objc_msgSend as *const ());
+    let f: unsafe extern "C" fn(Id, SEL, Id) -> Id = std::mem::transmute(objc_msgSend as *const ());
     f(field, sel("setStringValue:"), ns);
 }
 
@@ -324,8 +323,7 @@ unsafe fn view_with_tag(parent: Id, tag: NSInteger) -> Id {
 
 // Add a subview to a parent.
 unsafe fn add_subview(parent: Id, child: Id) {
-    let f: unsafe extern "C" fn(Id, SEL, Id) -> Id =
-        std::mem::transmute(objc_msgSend as *const ());
+    let f: unsafe extern "C" fn(Id, SEL, Id) -> Id = std::mem::transmute(objc_msgSend as *const ());
     f(parent, sel("addSubview:"), child);
 }
 
@@ -445,8 +443,24 @@ unsafe fn open_cocoa_panel(state: Arc<Mutex<WinState>>) {
     add_subview(content, title_lbl);
 
     // ── Mode radio buttons ─────────────────────────────────────────────────────
-    let day_radio = make_radio("Day cycle", margin, 360.0, 180.0, 24.0, TAG_DAY_RADIO, day_cycle);
-    let const_radio = make_radio("Constant", margin + 190.0, 360.0, 180.0, 24.0, TAG_CONST_RADIO, !day_cycle);
+    let day_radio = make_radio(
+        "Day cycle",
+        margin,
+        360.0,
+        180.0,
+        24.0,
+        TAG_DAY_RADIO,
+        day_cycle,
+    );
+    let const_radio = make_radio(
+        "Constant",
+        margin + 190.0,
+        360.0,
+        180.0,
+        24.0,
+        TAG_CONST_RADIO,
+        !day_cycle,
+    );
     add_subview(content, day_radio);
     add_subview(content, const_radio);
 
@@ -460,7 +474,16 @@ unsafe fn open_cocoa_panel(state: Arc<Mutex<WinState>>) {
         20.0,
     );
     msg_int!(warmth_val_lbl, sel("setTag:"), TAG_WARMTH_VAL);
-    let warmth_slider = make_slider(1000.0, 10000.0, warmth, margin, 308.0, ctrl_w, 24.0, TAG_WARMTH_SLIDER);
+    let warmth_slider = make_slider(
+        1000.0,
+        10000.0,
+        warmth,
+        margin,
+        308.0,
+        ctrl_w,
+        24.0,
+        TAG_WARMTH_SLIDER,
+    );
     add_subview(content, warmth_lbl);
     add_subview(content, warmth_val_lbl);
     add_subview(content, warmth_slider);
@@ -475,7 +498,16 @@ unsafe fn open_cocoa_panel(state: Arc<Mutex<WinState>>) {
         20.0,
     );
     msg_int!(bright_val_lbl, sel("setTag:"), TAG_BRIGHT_VAL);
-    let bright_slider = make_slider(1.0, 100.0, bright, margin, 256.0, ctrl_w, 24.0, TAG_BRIGHT_SLIDER);
+    let bright_slider = make_slider(
+        1.0,
+        100.0,
+        bright,
+        margin,
+        256.0,
+        ctrl_w,
+        24.0,
+        TAG_BRIGHT_SLIDER,
+    );
     add_subview(content, bright_lbl);
     add_subview(content, bright_val_lbl);
     add_subview(content, bright_slider);
@@ -507,7 +539,11 @@ unsafe fn open_cocoa_panel(state: Arc<Mutex<WinState>>) {
 
     let city_field = make_textfield(
         "City name (e.g. London)",
-        margin, 144.0, 280.0, 24.0, TAG_CITY_FIELD,
+        margin,
+        144.0,
+        280.0,
+        24.0,
+        TAG_CITY_FIELD,
     );
     // Pre-fill if a city is set.
     if let Some(ref city) = location_city {
@@ -532,7 +568,11 @@ unsafe fn open_cocoa_panel(state: Arc<Mutex<WinState>>) {
 
     // ── Show window and run a nested event loop ───────────────────────────────
     // We use `runModalForWindow:` so this call blocks until the window closes.
-    msg!(win, sel("makeKeyAndOrderFront:"), std::ptr::null_mut() as Id);
+    msg!(
+        win,
+        sel("makeKeyAndOrderFront:"),
+        std::ptr::null_mut() as Id
+    );
 
     // Set up a run loop that checks for button presses by polling.
     // A production implementation would set targets on each button using

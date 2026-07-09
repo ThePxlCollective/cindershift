@@ -177,7 +177,7 @@ struct State {
     location_city: Option<String>, // display name from geocoding
     geocode_failed: bool,          // true after a failed city lookup
     edit_city: HWND,               // null except when PAGE_LOCATION is showing
-    hbr_edit: Handle, // background brush for EDIT controls (campfire palette)
+    hbr_edit: Handle,              // background brush for EDIT controls (campfire palette)
     f_title: Handle,
     f_label: Handle,
     f_value: Handle,
@@ -1623,14 +1623,14 @@ unsafe fn draw_gear(dc: Handle, hover: bool) {
             x: cx + (a.cos() * r).round() as i32,
             y: cy + (a.sin() * r).round() as i32,
         };
-        pts[i * 4]     = pt(INNER, a_bl);
+        pts[i * 4] = pt(INNER, a_bl);
         pts[i * 4 + 1] = pt(OUTER, a_tl);
         pts[i * 4 + 2] = pt(OUTER, a_tr);
         pts[i * 4 + 3] = pt(INNER, a_br);
     }
 
     let brush = CreateSolidBrush(color);
-    let old_pen   = SelectObject(dc, GetStockObject(NULL_PEN));
+    let old_pen = SelectObject(dc, GetStockObject(NULL_PEN));
     let old_brush = SelectObject(dc, brush);
     Polygon(dc, pts.as_ptr(), (N * 4) as i32);
     SelectObject(dc, old_brush);

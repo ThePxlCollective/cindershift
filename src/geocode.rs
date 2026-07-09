@@ -11,7 +11,10 @@ pub fn lookup(city: &str) -> Option<(f64, f64, String)> {
         url_encode(city)
     );
     let resp = ureq::get(&url)
-        .set("User-Agent", "Cindershift/0.1 (https://github.com/ThePxlCollective/cindershift)")
+        .set(
+            "User-Agent",
+            "Cindershift/0.1 (https://github.com/ThePxlCollective/cindershift)",
+        )
         .timeout(std::time::Duration::from_secs(8))
         .call()
         .ok()?;
@@ -24,10 +27,10 @@ fn parse_first(json: &str) -> Option<(f64, f64, String)> {
     // "lat", "lon", "display_name" without pulling in a JSON crate.
     let arr_start = json.find('[')? + 1;
     let obj_start = json[arr_start..].find('{')? + arr_start;
-    let obj_end   = json[obj_start..].find('}')? + obj_start + 1;
+    let obj_end = json[obj_start..].find('}')? + obj_start + 1;
     let obj = &json[obj_start..obj_end];
-    let lat  = extract_str(obj, "\"lat\"")?;
-    let lon  = extract_str(obj, "\"lon\"")?;
+    let lat = extract_str(obj, "\"lat\"")?;
+    let lon = extract_str(obj, "\"lon\"")?;
     let name = extract_str(obj, "\"display_name\"")?;
     Some((lat.parse().ok()?, lon.parse().ok()?, name))
 }
@@ -47,14 +50,12 @@ fn extract_str(obj: &str, key: &str) -> Option<String> {
     loop {
         match chars.next()? {
             '"' => break,
-            '\\' => {
-                match chars.next()? {
-                    '"' => result.push('"'),
-                    'n' => result.push('\n'),
-                    '\\' => result.push('\\'),
-                    c   => result.push(c),
-                }
-            }
+            '\\' => match chars.next()? {
+                '"' => result.push('"'),
+                'n' => result.push('\n'),
+                '\\' => result.push('\\'),
+                c => result.push(c),
+            },
             c => result.push(c),
         }
     }
@@ -65,8 +66,9 @@ fn url_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len() * 3);
     for b in s.bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9'
-            | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
             b' ' => out.push('+'),
             b => {
                 out.push('%');
@@ -79,5 +81,9 @@ fn url_encode(s: &str) -> String {
 }
 
 fn hex_nibble(n: u8) -> char {
-    if n < 10 { (b'0' + n) as char } else { (b'a' + n - 10) as char }
+    if n < 10 {
+        (b'0' + n) as char
+    } else {
+        (b'a' + n - 10) as char
+    }
 }

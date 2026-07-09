@@ -82,13 +82,25 @@ impl Config {
         }
         let bindings = parse_bindings(file.bindings);
         let const_warmth = file.const_warmth.unwrap_or_else(|| {
-            if file.warmth.len() == 1 { file.warmth[0][1] } else { 6500.0 }
+            if file.warmth.len() == 1 {
+                file.warmth[0][1]
+            } else {
+                6500.0
+            }
         });
         let const_bright = file.const_bright.unwrap_or_else(|| {
-            if file.brightness.len() == 1 { file.brightness[0][1] } else { 0.8 }
+            if file.brightness.len() == 1 {
+                file.brightness[0][1]
+            } else {
+                0.8
+            }
         });
         let location = match (file.lat, file.lon) {
-            (Some(lat), Some(lon)) => Some(Location { latitude: lat, longitude: lon, city_name: file.city }),
+            (Some(lat), Some(lon)) => Some(Location {
+                latitude: lat,
+                longitude: lon,
+                city_name: file.city,
+            }),
             _ => None,
         };
         Some(Config {
@@ -102,8 +114,12 @@ impl Config {
     }
 
     pub fn save(&self) -> bool {
-        let Some(path) = config_path() else { return false; };
-        let Some(text) = self.to_toml_str() else { return false; };
+        let Some(path) = config_path() else {
+            return false;
+        };
+        let Some(text) = self.to_toml_str() else {
+            return false;
+        };
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
@@ -112,22 +128,43 @@ impl Config {
 
     fn to_toml_str(&self) -> Option<String> {
         let file = ConfigFile {
-            warmth: self.warmth.points().iter().map(|p| [p.hour, p.value]).collect(),
-            brightness: self.brightness.points().iter().map(|p| [p.hour, p.value]).collect(),
+            warmth: self
+                .warmth
+                .points()
+                .iter()
+                .map(|p| [p.hour, p.value])
+                .collect(),
+            brightness: self
+                .brightness
+                .points()
+                .iter()
+                .map(|p| [p.hour, p.value])
+                .collect(),
             const_warmth: Some(self.const_warmth),
             const_bright: Some(self.const_bright),
             bindings: Some(
-                self.bindings.entries().iter().map(|(a, t)| match t {
-                    Trigger::Key(c) => BindingRow {
-                        action: a.id().to_string(),
-                        ctrl: c.ctrl, alt: c.alt, shift: c.shift, vk: c.vk, mouse: None,
-                    },
-                    Trigger::Mouse(b) => BindingRow {
-                        action: a.id().to_string(),
-                        ctrl: false, alt: false, shift: false, vk: 0,
-                        mouse: Some(b.id().to_string()),
-                    },
-                }).collect(),
+                self.bindings
+                    .entries()
+                    .iter()
+                    .map(|(a, t)| match t {
+                        Trigger::Key(c) => BindingRow {
+                            action: a.id().to_string(),
+                            ctrl: c.ctrl,
+                            alt: c.alt,
+                            shift: c.shift,
+                            vk: c.vk,
+                            mouse: None,
+                        },
+                        Trigger::Mouse(b) => BindingRow {
+                            action: a.id().to_string(),
+                            ctrl: false,
+                            alt: false,
+                            shift: false,
+                            vk: 0,
+                            mouse: Some(b.id().to_string()),
+                        },
+                    })
+                    .collect(),
             ),
             lat: self.location.as_ref().map(|l| l.latitude),
             lon: self.location.as_ref().map(|l| l.longitude),
@@ -139,15 +176,26 @@ impl Config {
 }
 
 fn parse_bindings(rows: Option<Vec<BindingRow>>) -> Bindings {
-    let Some(rows) = rows else { return Bindings::default(); };
+    let Some(rows) = rows else {
+        return Bindings::default();
+    };
     let mut b = Bindings::empty();
     for r in rows {
-        let Some(action) = Action::from_id(&r.action) else { continue; };
+        let Some(action) = Action::from_id(&r.action) else {
+            continue;
+        };
         let trigger = if let Some(ref ms) = r.mouse {
-            let Some(btn) = MouseButton::from_id(ms) else { continue; };
+            let Some(btn) = MouseButton::from_id(ms) else {
+                continue;
+            };
             Trigger::Mouse(btn)
         } else if r.vk != 0 {
-            Trigger::Key(KeyCombo { ctrl: r.ctrl, alt: r.alt, shift: r.shift, vk: r.vk })
+            Trigger::Key(KeyCombo {
+                ctrl: r.ctrl,
+                alt: r.alt,
+                shift: r.shift,
+                vk: r.vk,
+            })
         } else {
             continue;
         };
@@ -161,19 +209,28 @@ pub fn config_path() -> Option<std::path::PathBuf> {
     #[cfg(target_os = "windows")]
     {
         let appdata = std::env::var("APPDATA").ok()?;
-        Some(std::path::Path::new(&appdata).join("Cindershift").join("config.toml"))
+        Some(
+            std::path::Path::new(&appdata)
+                .join("Cindershift")
+                .join("config.toml"),
+        )
     }
     #[cfg(target_os = "macos")]
     {
         let home = std::env::var("HOME").ok()?;
-        Some(std::path::Path::new(&home)
-            .join("Library").join("Application Support")
-            .join("Cindershift").join("config.toml"))
+        Some(
+            std::path::Path::new(&home)
+                .join("Library")
+                .join("Application Support")
+                .join("Cindershift")
+                .join("config.toml"),
+        )
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         // XDG_CONFIG_HOME or ~/.config
-        let base = std::env::var("XDG_CONFIG_HOME").ok()
+        let base = std::env::var("XDG_CONFIG_HOME")
+            .ok()
             .map(std::path::PathBuf::from)
             .or_else(|| {
                 let home = std::env::var("HOME").ok()?;
@@ -194,12 +251,7 @@ impl Default for Config {
                 (19.0, 4000.0),
                 (22.0, 2700.0),
             ]),
-            brightness: Curve::new(vec![
-                (0.0, 0.30),
-                (8.0, 1.00),
-                (20.0, 0.80),
-                (22.0, 0.50),
-            ]),
+            brightness: Curve::new(vec![(0.0, 0.30), (8.0, 1.00), (20.0, 0.80), (22.0, 0.50)]),
             const_warmth: 6500.0,
             const_bright: 0.8,
             bindings: Bindings::default(),
@@ -233,7 +285,10 @@ mod tests {
         let text = original.to_toml_str().expect("serializes");
         let loaded = Config::from_toml_str(&text).expect("parses");
         for (action, trigger) in original.bindings.entries() {
-            let t = loaded.bindings.get(*action).expect("binding survives round trip");
+            let t = loaded
+                .bindings
+                .get(*action)
+                .expect("binding survives round trip");
             assert_eq!(*trigger, t);
         }
     }

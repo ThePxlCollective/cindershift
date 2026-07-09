@@ -266,10 +266,7 @@ fn build_window(state: Rc<RefCell<State>>, standalone: bool) {
     wrow.pack_end(&warmth_val_lbl, false, false, 0);
     content.pack_start(&wrow, false, false, 0);
 
-    let warmth_adj = gtk::Adjustment::new(
-        state.borrow().warmth,
-        1000.0, 10000.0, 50.0, 500.0, 0.0,
-    );
+    let warmth_adj = gtk::Adjustment::new(state.borrow().warmth, 1000.0, 10000.0, 50.0, 500.0, 0.0);
     let warmth_scale = gtk::Scale::new(gtk::Orientation::Horizontal, Some(&warmth_adj));
     warmth_scale.set_draw_value(false);
     warmth_scale.set_hexpand(true);
@@ -288,10 +285,7 @@ fn build_window(state: Rc<RefCell<State>>, standalone: bool) {
     brow.pack_end(&bright_val_lbl, false, false, 0);
     content.pack_start(&brow, false, false, 0);
 
-    let bright_adj = gtk::Adjustment::new(
-        state.borrow().bright,
-        1.0, 100.0, 1.0, 10.0, 0.0,
-    );
+    let bright_adj = gtk::Adjustment::new(state.borrow().bright, 1.0, 100.0, 1.0, 10.0, 0.0);
     let bright_scale = gtk::Scale::new(gtk::Orientation::Horizontal, Some(&bright_adj));
     bright_scale.set_draw_value(false);
     bright_scale.set_hexpand(true);
@@ -344,7 +338,12 @@ fn build_window(state: Rc<RefCell<State>>, standalone: bool) {
         });
     }
 
-    content.pack_start(&gtk::Separator::new(gtk::Orientation::Horizontal), false, false, 2);
+    content.pack_start(
+        &gtk::Separator::new(gtk::Orientation::Horizontal),
+        false,
+        false,
+        2,
+    );
 
     // Red mode row
     {
@@ -403,7 +402,12 @@ fn build_window(state: Rc<RefCell<State>>, standalone: bool) {
         content.pack_start(&rm_row, false, false, 0);
     }
 
-    content.pack_start(&gtk::Separator::new(gtk::Orientation::Horizontal), false, false, 2);
+    content.pack_start(
+        &gtk::Separator::new(gtk::Orientation::Horizontal),
+        false,
+        false,
+        2,
+    );
 
     // Location row
     {
@@ -441,7 +445,12 @@ fn build_window(state: Rc<RefCell<State>>, standalone: bool) {
         }
     }
 
-    content.pack_start(&gtk::Separator::new(gtk::Orientation::Horizontal), false, false, 4);
+    content.pack_start(
+        &gtk::Separator::new(gtk::Orientation::Horizontal),
+        false,
+        false,
+        4,
+    );
 
     // Save / Cancel
     let btn_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
