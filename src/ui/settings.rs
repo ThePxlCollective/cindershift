@@ -937,8 +937,8 @@ unsafe fn on_location_click(hwnd: HWND, state: &mut State, x: i32, y: i32) {
                             state.location_city = Some(display);
                             state.geocode_failed = false;
                             save_location(state);
-                            navigate_from_location(state);
-                            state.page = PAGE_MAIN;
+                            // Stay on the location page so the user can see the
+                            // resolved coordinates before going back.
                             repaint(hwnd);
                         }
                         None => {
@@ -1716,15 +1716,17 @@ unsafe fn draw_location_page(dc: Handle, state: &State) {
             state.f_small,
         );
     } else if let Some(ref city) = state.location_city {
-        let saved_str = format!("Currently: {}", city);
-        text(
-            dc,
-            &saved_str,
-            &rect(24, 158, 416, 176),
-            LEFT,
-            TEXT_MUTED,
-            state.f_small,
-        );
+        text(dc, city, &rect(24, 158, 416, 176), LEFT, TEXT_MUTED, state.f_small);
+        if let (Some(lat), Some(lon)) = (state.location_lat, state.location_lon) {
+            let coord_str = format!(
+                "{:.4}\u{00B0}{},  {:.4}\u{00B0}{}",
+                lat.abs(),
+                if lat >= 0.0 { "N" } else { "S" },
+                lon.abs(),
+                if lon >= 0.0 { "E" } else { "W" },
+            );
+            text(dc, &coord_str, &rect(24, 178, 416, 196), LEFT, TEXT_MUTED, state.f_small);
+        }
     }
 
     let set_rc = r_loc_set_btn();
