@@ -77,8 +77,8 @@ impl MacDisplay {
             }
             RedMode::Pure => {
                 // Red channel holds the warmth tint; green and blue are silenced.
-                for i in 0..256usize {
-                    red[i] = (i as f64 / 255.0 * rm as f64 * b).clamp(0.0, 1.0);
+                for (i, entry) in red.iter_mut().enumerate() {
+                    *entry = (i as f64 / 255.0 * rm as f64 * b).clamp(0.0, 1.0);
                 }
                 let zeroes = [0.0f64; 256];
                 Self::push_tables(&red, &zeroes, &zeroes);
@@ -86,12 +86,12 @@ impl MacDisplay {
             RedMode::Monochrome => {
                 // ITU-R BT.709 luminance weights folded into the warmth multipliers,
                 // then displayed through the red channel only so all shades of red.
-                for i in 0..256usize {
+                for (i, entry) in red.iter_mut().enumerate() {
                     let v = i as f64 / 255.0;
                     let lum =
                         (0.2126 * v * rm as f64 + 0.7152 * v * gm as f64 + 0.0722 * v * bm as f64)
                             * b;
-                    red[i] = lum.clamp(0.0, 1.0);
+                    *entry = lum.clamp(0.0, 1.0);
                 }
                 let zeroes = [0.0f64; 256];
                 Self::push_tables(&red, &zeroes, &zeroes);

@@ -67,7 +67,6 @@ pub fn request_rebind() {}
 mod macos {
     use crate::config::Config;
     use crate::display;
-    use crate::redmode::RedMode;
     use crate::schedule::{location_curves, target_at, Curve};
     use crate::sun;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -81,12 +80,9 @@ mod macos {
     /// Not smoke-tested — verified to compile on Windows only.
     pub fn run() {
         // Register a SIGINT handler so Ctrl+C exits cleanly.
-        unsafe {
-            libc_signal(2 /* SIGINT */, quit_handler as usize);
-        }
+        libc_signal(2 /* SIGINT */, quit_handler as *const () as usize);
 
         let mut display = display::active();
-        let mut mode = RedMode::Off;
 
         println!("Cindershift is running. Warmth and brightness follow the time of day.");
         println!("Press Ctrl+C to quit and restore.");
@@ -224,10 +220,8 @@ mod linux {
     ///
     /// Not smoke-tested — implemented for Linux but built on Windows only.
     pub fn run() {
-        unsafe {
-            libc_signal(2 /* SIGINT */, quit_handler as usize);
-            libc_signal(15 /* SIGTERM */, quit_handler as usize);
-        }
+        libc_signal(2 /* SIGINT */, quit_handler as *const () as usize);
+        libc_signal(15 /* SIGTERM */, quit_handler as *const () as usize);
 
         if gtk::init().is_err() {
             eprintln!("Cindershift: GTK failed to initialize. Running headless.");
