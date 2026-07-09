@@ -181,6 +181,88 @@ impl Default for Bindings {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn action_id_round_trips() {
+        for action in Action::all() {
+            assert_eq!(Action::from_id(action.id()), Some(action));
+        }
+    }
+
+    #[test]
+    fn unknown_action_id_returns_none() {
+        assert_eq!(Action::from_id("not_an_action"), None);
+    }
+
+    #[test]
+    fn bindings_set_and_get() {
+        let mut b = Bindings::empty();
+        let combo = KeyCombo {
+            ctrl: true,
+            alt: false,
+            shift: false,
+            vk: 0x41,
+        };
+        b.set(Action::BrightnessUp, combo);
+        assert_eq!(b.get(Action::BrightnessUp), Some(combo));
+        assert_eq!(b.get(Action::BrightnessDown), None);
+    }
+
+    #[test]
+    fn bindings_set_replaces_existing() {
+        let mut b = Bindings::empty();
+        let combo1 = KeyCombo {
+            ctrl: true,
+            alt: false,
+            shift: false,
+            vk: 0x41,
+        };
+        let combo2 = KeyCombo {
+            ctrl: false,
+            alt: true,
+            shift: false,
+            vk: 0x42,
+        };
+        b.set(Action::ToggleRedMode, combo1);
+        b.set(Action::ToggleRedMode, combo2);
+        assert_eq!(b.get(Action::ToggleRedMode), Some(combo2));
+        assert_eq!(b.entries().len(), 1);
+    }
+
+    #[test]
+    fn bindings_clear_removes_binding() {
+        let mut b = Bindings::default();
+        assert!(b.get(Action::ToggleRedMode).is_some());
+        b.clear(Action::ToggleRedMode);
+        assert_eq!(b.get(Action::ToggleRedMode), None);
+    }
+
+    #[test]
+    fn key_combo_label_formats_modifiers() {
+        let combo = KeyCombo {
+            ctrl: true,
+            alt: true,
+            shift: false,
+            vk: 0x52,
+        };
+        assert_eq!(combo.label(), "Ctrl+Alt+R");
+    }
+
+    #[test]
+    fn key_combo_label_includes_shift() {
+        let combo = KeyCombo {
+            ctrl: false,
+            alt: false,
+            shift: true,
+            vk: 0x46,
+        };
+        assert_eq!(combo.label(), "Shift+F");
+    }
+}
+
 /// A readable name for a Windows virtual-key code, for showing a combo.
 pub fn vk_label(vk: u32) -> String {
     match vk {

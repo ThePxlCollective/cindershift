@@ -79,7 +79,11 @@ impl Config {
     fn try_load() -> Option<Self> {
         let path = config_path()?;
         let text = std::fs::read_to_string(path).ok()?;
-        let file: ConfigFile = toml::from_str(&text).ok()?;
+        Self::from_toml_str(&text)
+    }
+
+    fn from_toml_str(text: &str) -> Option<Self> {
+        let file: ConfigFile = toml::from_str(text).ok()?;
         if file.warmth.is_empty() || file.brightness.is_empty() {
             return None;
         }
@@ -134,6 +138,16 @@ impl Config {
         let Some(path) = config_path() else {
             return false;
         };
+        let Some(text) = self.to_toml_str() else {
+            return false;
+        };
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        std::fs::write(path, text).is_ok()
+    }
+
+    fn to_toml_str(&self) -> Option<String> {
         let file = ConfigFile {
             warmth: self
                 .warmth
@@ -163,14 +177,62 @@ impl Config {
                     .collect(),
             ),
         };
-        let text = match toml::to_string_pretty(&file) {
-            Ok(t) => t,
-            Err(_) => return false,
-        };
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
+        toml::to_string_pretty(&file).ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_config_survives_toml_round_trip() {
+        let original = Config::default();
+        let text = original
+            .to_toml_str()
+            .expect("default config serializes cleanly");
+        let loaded = Config::from_toml_str(&text).expect("serialized config parses back");
+        let orig_pts = original.warmth.points();
+        let load_pts = loaded.warmth.points();
+        assert_eq!(orig_pts.len(), load_pts.len());
+        for (a, b) in orig_pts.iter().zip(load_pts.iter()) {
+            assert!((a.hour - b.hour).abs() < 0.001);
+            assert!((a.value - b.value).abs() < 0.001);
         }
-        std::fs::write(path, text).is_ok()
+        assert!((original.const_warmth - loaded.const_warmth).abs() < 0.001);
+        assert!((original.const_bright - loaded.const_bright).abs() < 0.001);
+        assert_eq!(
+            original.bindings.entries().len(),
+            loaded.bindings.entries().len()
+        );
+    }
+
+    #[test]
+    fn bindings_survive_toml_round_trip() {
+        let original = Config::default();
+        let text = original.to_toml_str().expect("serializes");
+        let loaded = Config::from_toml_str(&text).expect("parses");
+        for (action, combo) in original.bindings.entries() {
+            let loaded_combo = loaded
+                .bindings
+                .get(*action)
+                .expect("every default binding should survive the round trip");
+            assert_eq!(*combo, loaded_combo);
+        }
+    }
+
+    #[test]
+    fn empty_warmth_curve_returns_none() {
+        let text = "warmth = []\nbrightness = [[0.0, 1.0]]\n";
+        assert!(Config::from_toml_str(text).is_none());
+    }
+
+    #[test]
+    fn const_values_seed_from_single_point_curve() {
+        let text = "warmth = [[12.0, 3000.0]]\nbrightness = [[12.0, 0.5]]\n";
+        let config = Config::from_toml_str(text).expect("single-point curve is valid");
+        assert!((config.const_warmth - 3000.0).abs() < 0.001);
+        assert!((config.const_bright - 0.5).abs() < 0.001);
     }
 }
 

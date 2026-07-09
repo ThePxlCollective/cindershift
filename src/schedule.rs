@@ -152,4 +152,46 @@ mod tests {
         let curve = Curve::new(vec![(22.0, 0.0), (2.0, 4.0)]);
         assert_eq!(curve.value_at(0.0), 2.0);
     }
+
+    #[test]
+    fn single_point_curve_always_returns_that_value() {
+        let curve = Curve::new(vec![(6.0, 5000.0)]);
+        assert_eq!(curve.value_at(0.0), 5000.0);
+        assert_eq!(curve.value_at(6.0), 5000.0);
+        assert_eq!(curve.value_at(23.9), 5000.0);
+    }
+
+    #[test]
+    fn unsorted_input_gets_sorted() {
+        let curve = Curve::new(vec![(20.0, 100.0), (8.0, 0.0)]);
+        assert_eq!(curve.points()[0].hour, 8.0);
+        assert_eq!(curve.points()[1].hour, 20.0);
+        assert_eq!(curve.value_at(8.0), 0.0);
+        assert_eq!(curve.value_at(20.0), 100.0);
+    }
+
+    #[test]
+    fn drag_point_clamps_to_neighbor_bounds() {
+        let mut curve = Curve::new(vec![(4.0, 0.0), (8.0, 1.0), (20.0, 0.5)]);
+        // Middle point should not cross either neighbor
+        curve.drag_point(1, 2.0, 1.0); // try to drag before first point
+        assert!(curve.points()[1].hour > curve.points()[0].hour);
+        curve.drag_point(1, 22.0, 1.0); // try to drag past last point
+        assert!(curve.points()[1].hour < curve.points()[2].hour);
+    }
+
+    #[test]
+    fn add_point_maintains_sorted_order() {
+        let mut curve = Curve::new(vec![(6.0, 0.0), (18.0, 1.0)]);
+        curve.add_point(12.0, 0.5);
+        let hours: Vec<f32> = curve.points().iter().map(|p| p.hour).collect();
+        assert_eq!(hours, vec![6.0, 12.0, 18.0]);
+    }
+
+    #[test]
+    fn remove_point_protects_last_point() {
+        let mut curve = Curve::new(vec![(12.0, 1.0)]);
+        curve.remove_point(0);
+        assert_eq!(curve.points().len(), 1);
+    }
 }

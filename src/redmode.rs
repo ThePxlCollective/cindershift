@@ -55,3 +55,33 @@ impl RedMode {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cycles_through_all_modes_back_to_off() {
+        assert_eq!(RedMode::Off.next(), RedMode::Monochrome);
+        assert_eq!(RedMode::Monochrome.next(), RedMode::Pure);
+        assert_eq!(RedMode::Pure.next(), RedMode::Amber);
+        assert_eq!(RedMode::Amber.next(), RedMode::Off);
+    }
+
+    #[test]
+    fn index_and_from_index_round_trip() {
+        for mode in [
+            RedMode::Off,
+            RedMode::Monochrome,
+            RedMode::Pure,
+            RedMode::Amber,
+        ] {
+            assert_eq!(RedMode::from_index(mode.index()), mode);
+        }
+    }
+
+    #[test]
+    fn from_index_out_of_range_gives_off() {
+        assert_eq!(RedMode::from_index(99), RedMode::Off);
+    }
+}
