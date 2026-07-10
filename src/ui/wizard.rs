@@ -154,6 +154,8 @@ extern "system" {
     fn GetSystemMetrics(idx: i32) -> i32;
     fn SetWindowPos(hwnd: HWND, hwnd_after: HWND, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
     fn SetWindowRgn(hwnd: HWND, hrgn: Handle, redraw: i32) -> i32;
+    fn ShowWindow(hwnd: HWND, cmd: i32) -> i32;
+    fn SetForegroundWindow(hwnd: HWND) -> i32;
 }
 #[link(name = "kernel32")]
 extern "system" {
@@ -280,6 +282,9 @@ unsafe fn run_inner() -> WizardResult {
     SetWindowRgn(hwnd, rgn, 1);
     SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, 0, 0,
         SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+
+    ShowWindow(hwnd, 5); // SW_SHOW
+    SetForegroundWindow(hwnd);
 
     let mut msg: MSG = mem::zeroed();
     while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
