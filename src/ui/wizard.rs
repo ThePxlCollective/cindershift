@@ -49,10 +49,10 @@ const SURFACE_HI: u32 = rgb(52, 42, 28);
 const CHECK_BG: u32 = rgb(24, 20, 14);
 
 const W: i32 = 440;
-const H: i32 = 360;
+const H: i32 = 436;
 
 const fn rgb(r: u8, g: u8, b: u8) -> u32 {
-    b as u32 | ((g as u32) << 8) | ((r as u32) << 16)
+    (b as u32) << 16 | (g as u32) << 8 | r as u32
 }
 
 // Hit-test ids.
@@ -430,13 +430,13 @@ unsafe fn on_click(hwnd: HWND, lp: LPARAM) {
 
 // ── Layout ───────────────────────────────────────────────────────────────────
 
-fn r_header() -> Rect { rect(0, 0, W, 80) }
+fn r_header() -> Rect { rect(0, 0, W, 104) }
 fn r_check(i: i32) -> Rect {
-    let top = 130 + i * 46;
-    rect(40, top, W - 40, top + 38)
+    let top = 120 + i * 58;
+    rect(32, top, W - 32, top + 50)
 }
-fn r_install() -> Rect { rect(40, H - 80, 220, H - 44) }
-fn r_skip()    -> Rect { rect(236, H - 72, W - 40, H - 44) }
+fn r_install() -> Rect { rect(32, H - 62, 200, H - 22) }
+fn r_skip()    -> Rect { rect(212, H - 62, W - 32, H - 22) }
 
 fn hit_test(x: i32, y: i32) -> u8 {
     if r_check(0).contains(x, y) { return HIT_CHECK_TASKBAR; }
@@ -481,15 +481,15 @@ unsafe fn on_paint(hwnd: HWND) {
     let state = &*ptr;
 
     // Title.
-    draw_text(dc, "Cindershift", &rect(40, 18, W - 40, 54), DT_LEFT, TEXT, state.f_title);
-    draw_text(dc, "Choose where to put it.", &rect(40, 52, W - 40, 76), DT_LEFT, TEXT_MUTED, state.f_body);
+    draw_text(dc, "Cindershift", &rect(32, 26, W - 32, 62), DT_LEFT | DT_SINGLELINE, TEXT, state.f_title);
+    draw_text(dc, "Choose where to put it. You can change this later.", &rect(32, 66, W - 32, 90), DT_LEFT | DT_SINGLELINE, TEXT_MUTED, state.f_small);
 
     // Divider under header.
     {
         let pen = CreatePen(0, 1, rgb(50, 40, 28));
         let old = SelectObject(dc, pen);
-        MoveToEx(dc, 40, 96, std::ptr::null_mut());
-        LineTo(dc, W - 40, 96);
+        MoveToEx(dc, 32, 104, std::ptr::null_mut());
+        LineTo(dc, W - 32, 104);
         SelectObject(dc, old);
         DeleteObject(pen);
     }
@@ -538,9 +538,11 @@ unsafe fn on_paint(hwnd: HWND) {
             SelectObject(dc, old);
             DeleteObject(pen);
         }
-        // Label text.
-        draw_text(dc, label, &rect(r.left + 36, r.top + 2, r.right, mid_y + 2), DT_LEFT, TEXT, state.f_label);
-        draw_text(dc, sub, &rect(r.left + 36, mid_y, r.right, r.bottom), DT_LEFT, TEXT_MUTED, state.f_small);
+        // Label text (top line) and subtitle (bottom line) in separate,
+        // non-overlapping boxes, each vertically centred within its own box.
+        let text_left = r.left + 40;
+        draw_text(dc, label, &rect(text_left, r.top + 4, r.right, r.top + 26), DT_LEFT | DT_VCENTER | DT_SINGLELINE, TEXT, state.f_label);
+        draw_text(dc, sub, &rect(text_left, r.top + 27, r.right, r.top + 48), DT_LEFT | DT_VCENTER | DT_SINGLELINE, TEXT_MUTED, state.f_small);
     }
 
     // Install button.
