@@ -34,19 +34,9 @@ Windows is ready to use. The daily warmth and brightness cycle, all three red mo
 
 ## Install (Windows)
 
-Grab `cindershift.exe` from the [latest release](https://github.com/ThePxlCollective/cindershift/releases) and run it once from a terminal to set it up:
+Grab `cindershift.exe` from the [latest release](https://github.com/ThePxlCollective/cindershift/releases) and run it. A setup window appears asking where you want shortcuts — taskbar, desktop, Start Menu, and whether to start with Windows. Pick what you want, click Install, and it is running.
 
-    cindershift install
-
-That copies it somewhere stable, turns on launch at login, and creates shortcuts on your Desktop, in the Start Menu, and pinned to the taskbar.
-
-To start it right away without logging out:
-
-    cindershift
-
-To turn it off for good, press Ctrl+Alt+Q and run `cindershift autostart off`.
-
-You can run `cindershift install` again at any time to refresh the shortcuts if they disappear.
+To turn it off for good, press Ctrl+Alt+Q and run `cindershift autostart off` from a terminal.
 
 ## Keys
 

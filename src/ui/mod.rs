@@ -1,6 +1,9 @@
 #[cfg(target_os = "windows")]
 pub mod settings;
 
+#[cfg(target_os = "windows")]
+pub mod wizard;
+
 #[cfg(target_os = "linux")]
 mod linux_settings;
 

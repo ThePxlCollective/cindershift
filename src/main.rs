@@ -40,7 +40,91 @@ fn main() {
         Some("reset") => runtime::reset(),
         Some("autostart") => autostart_command(args.next().as_deref()),
         Some("location") => location_command(args),
-        _ => runtime::run(),
+        _ => run_or_setup(),
+    }
+}
+
+/// On first launch (binary not in the install location) show the setup wizard.
+/// If already installed, go straight to the runtime.
+fn run_or_setup() {
+    #[cfg(target_os = "windows")]
+    {
+        if !is_installed() {
+            let choice = ui::wizard::run();
+            if choice.install {
+                wizard_install(choice);
+            }
+        }
+    }
+    runtime::run();
+}
+
+/// Returns true when this binary IS the installed copy.
+#[cfg(target_os = "windows")]
+fn is_installed() -> bool {
+    let Ok(local) = std::env::var("LOCALAPPDATA") else { return false };
+    let install = std::path::Path::new(&local).join("Cindershift").join("cindershift.exe");
+    let Ok(exe) = std::env::current_exe() else { return false };
+    exe.canonicalize().ok() == install.canonicalize().ok()
+}
+
+/// Perform the install using choices from the wizard.
+#[cfg(target_os = "windows")]
+fn wizard_install(choice: ui::wizard::WizardResult) {
+    let Ok(local) = std::env::var("LOCALAPPDATA") else { return };
+    let Ok(exe) = std::env::current_exe() else { return };
+
+    let install_dir = std::path::Path::new(&local).join("Cindershift");
+    let install_path = install_dir.join("cindershift.exe");
+
+    if std::fs::create_dir_all(&install_dir).is_err() { return; }
+    if std::fs::copy(&exe, &install_path).is_err() { return; }
+
+    let path_str = install_path.to_string_lossy().into_owned();
+
+    if choice.autostart {
+        active_autostart().enable_path(&path_str);
+    }
+
+    create_wizard_shortcuts(&path_str, &choice);
+}
+
+#[cfg(target_os = "windows")]
+fn create_wizard_shortcuts(exe_path: &str, choice: &ui::wizard::WizardResult) {
+    let appdata = std::env::var("APPDATA").unwrap_or_default();
+    let userprofile = std::env::var("USERPROFILE").unwrap_or_default();
+
+    let mut targets: Vec<String> = Vec::new();
+
+    if choice.taskbar {
+        targets.push(format!(
+            r"{}\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\Cindershift.lnk",
+            appdata
+        ));
+    }
+    if choice.desktop {
+        targets.push(format!(r"{}\Desktop\Cindershift.lnk", userprofile));
+    }
+    if choice.start_menu {
+        targets.push(format!(
+            r"{}\Microsoft\Windows\Start Menu\Programs\Cindershift.lnk",
+            appdata
+        ));
+    }
+
+    for lnk in &targets {
+        let script = format!(
+            "$ws = New-Object -ComObject WScript.Shell; \
+             $s = $ws.CreateShortcut('{lnk}'); \
+             $s.TargetPath = '{exe_path}'; \
+             $s.Description = 'Cindershift - daily screen warmth and brightness'; \
+             $s.Save()",
+            lnk = lnk,
+            exe_path = exe_path
+        );
+        let _ = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script])
+            .status();
     }
 }
 
