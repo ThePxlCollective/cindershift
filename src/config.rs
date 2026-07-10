@@ -48,6 +48,29 @@ pub fn default_day_curves() -> (Curve, Curve) {
     )
 }
 
+/// The warmth and brightness curves the Day cycle should follow. When a location
+/// is given they are anchored to that place's real sunrise and sunset for the
+/// date; otherwise the fixed-clock default is used. Both the settings preview and
+/// the running app call this, so what you see equals what gets applied.
+pub fn day_curves_for(
+    location: Option<(f64, f64)>,
+    year: i32,
+    month: u32,
+    day: u32,
+    utc_offset_hours: f64,
+) -> (Curve, Curve) {
+    if let Some((lat, lon)) = location {
+        let jd = crate::sun::to_julian_day(year, month, day);
+        let times = crate::sun::sun_times(lat, lon, jd);
+        if let (Some(rise), Some(set)) = (times.sunrise_utc, times.sunset_utc) {
+            let rise_h = (rise + utc_offset_hours).rem_euclid(24.0) as f32;
+            let set_h = (set + utc_offset_hours).rem_euclid(24.0) as f32;
+            return crate::schedule::location_curves(rise_h, set_h);
+        }
+    }
+    default_day_curves()
+}
+
 // ── On-disk format ────────────────────────────────────────────────────────────
 
 #[derive(Serialize, Deserialize)]

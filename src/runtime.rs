@@ -473,7 +473,7 @@ mod windows {
     use crate::hotkeys::{Action, MouseButton, Trigger};
     use crate::platform::{HotkeyAdapter, WindowsHotkeys, WindowsTray};
     use crate::redmode::RedMode;
-    use crate::schedule::{location_curves, target_at, Curve};
+    use crate::schedule::{target_at, Curve};
     use std::ffi::c_void;
     use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
@@ -928,17 +928,25 @@ mod windows {
         bright_trim: f32,
         warm_trim: f32,
     ) {
-        // Location-based sun curves apply only in Day cycle mode (a multi-point
-        // curve). In Constant mode the single held value the user set must win, so
-        // we never override it with the day cycle for their location.
+        // Day cycle (a multi-point curve) follows the location's sunrise/sunset via
+        // the shared day_curves_for, so the runtime applies exactly what the
+        // settings preview showed. Constant mode holds the single value the user
+        // set and is never overridden by the location day cycle.
         let day_cycle = config.warmth.points().len() > 1;
-        let loc = if day_cycle {
-            location_sun_curves(config)
+        let day = if day_cycle {
+            let (y, m, d) = local_date();
+            Some(crate::config::day_curves_for(
+                config.location.as_ref().map(|l| (l.latitude, l.longitude)),
+                y as i32,
+                m as u32,
+                d as u32,
+                utc_offset_hours(),
+            ))
         } else {
             None
         };
-        let warmth = loc.as_ref().map(|(w, _)| w).unwrap_or(&config.warmth);
-        let brightness = loc.as_ref().map(|(_, b)| b).unwrap_or(&config.brightness);
+        let warmth = day.as_ref().map(|(w, _)| w).unwrap_or(&config.warmth);
+        let brightness = day.as_ref().map(|(_, b)| b).unwrap_or(&config.brightness);
         let mut target = target_at(warmth, brightness, local_hour());
         target.warmth_kelvin = (target.warmth_kelvin + warm_trim).clamp(WARM_MIN, WARM_MAX);
         target.brightness = (target.brightness + bright_trim).clamp(0.0, 1.0);
@@ -955,19 +963,6 @@ mod windows {
             let delta = target.warmth_kelvin - prev as f32;
             crate::overlay::maybe_show_transition(config, delta);
         }
-    }
-
-    /// Compute warmth and brightness curves from the config's location and today's
-    /// sun times. Returns None when no location is set or on polar day/night.
-    fn location_sun_curves(config: &Config) -> Option<(Curve, Curve)> {
-        let loc = config.location.as_ref()?;
-        let (y, m, d) = local_date();
-        let jd = crate::sun::to_julian_day(y as i32, m as u32, d as u32);
-        let times = crate::sun::sun_times(loc.latitude, loc.longitude, jd);
-        let offset = utc_offset_hours();
-        let rise_h = (times.sunrise_utc? + offset).rem_euclid(24.0) as f32;
-        let set_h = (times.sunset_utc? + offset).rem_euclid(24.0) as f32;
-        Some(location_curves(rise_h, set_h))
     }
 
     /// Today's local date as (year, month, day).

@@ -472,6 +472,7 @@ extern "system" {
 extern "system" {
     fn GetModuleHandleW(name: *const u16) -> HINS;
     fn GetLocalTime(t: *mut SystemTime);
+    fn GetSystemTime(t: *mut SystemTime);
 }
 
 pub fn open() {
@@ -1471,7 +1472,11 @@ unsafe fn save(state: &mut State) {
 /// the constant values, so switching back to Constant restores them intact.
 fn shown_values(state: &State) -> (i32, i32) {
     if state.day_cycle {
-        let (wc, bc) = crate::config::default_day_curves();
+        // Use the same location-aware day curves the running app applies, so the
+        // preview matches exactly what happens after saving.
+        let location = state.location_lat.zip(state.location_lon);
+        let (y, m, d) = local_date();
+        let (wc, bc) = crate::config::day_curves_for(location, y, m, d, utc_offset_hours());
         let t = target_at(&wc, &bc, local_hour());
         let w = (t.warmth_kelvin as i32).clamp(WARMTH_MIN, WARMTH_MAX);
         let b = ((t.brightness * 100.0) as i32).clamp(BRIGHT_MIN, BRIGHT_MAX);
@@ -2313,6 +2318,33 @@ fn local_hour() -> f32 {
         GetLocalTime(&mut t);
     }
     t.hour as f32 + t.min as f32 / 60.0
+}
+
+/// Today's local date as (year, month, day).
+fn local_date() -> (i32, u32, u32) {
+    let mut t: SystemTime = unsafe { mem::zeroed() };
+    unsafe { GetLocalTime(&mut t) };
+    (t.year as i32, t.month as u32, t.day as u32)
+}
+
+/// UTC offset in fractional hours, from the difference between local and UTC time.
+fn utc_offset_hours() -> f64 {
+    let mut local: SystemTime = unsafe { mem::zeroed() };
+    let mut utc: SystemTime = unsafe { mem::zeroed() };
+    unsafe {
+        GetLocalTime(&mut local);
+        GetSystemTime(&mut utc);
+    }
+    let local_min = local.hour as f64 * 60.0 + local.min as f64;
+    let utc_min = utc.hour as f64 * 60.0 + utc.min as f64;
+    let mut diff = local_min - utc_min;
+    if diff > 720.0 {
+        diff -= 1440.0;
+    }
+    if diff < -720.0 {
+        diff += 1440.0;
+    }
+    diff / 60.0
 }
 
 fn wide(s: &str) -> Vec<u16> {

@@ -71,6 +71,12 @@ jobs:
             cindershift-windows-x86_64.exe
             cindershift-windows-x86_64.exe.sha256
           body: |
+            ## What changed
+
+            See the [changelog](https://github.com/ThePxlCollective/cindershift/blob/main/CHANGELOG.md)
+            for what changed in this version and every version before it. A list
+            of the individual commits in this release is at the bottom of these notes.
+
             ## Platform availability
 
             | Platform | Status |
