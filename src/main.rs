@@ -175,14 +175,26 @@ fn write_shortcut(folder: &str, exe_path: &str) {
         exe = exe_path,
         work = work_dir,
     );
+    run_powershell_hidden(&script);
+}
+
+/// Run a PowerShell one-liner without flashing a console window. Cindershift is a
+/// windowless GUI app, so a plain `Command::new("powershell")` pops a black
+/// console window for a moment — several of them during install. CREATE_NO_WINDOW
+/// keeps the helper invisible.
+#[cfg(target_os = "windows")]
+fn run_powershell_hidden(script: &str) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let _ = std::process::Command::new("powershell")
         .args([
             "-NoProfile",
             "-ExecutionPolicy",
             "Bypass",
             "-Command",
-            &script,
+            script,
         ])
+        .creation_flags(CREATE_NO_WINDOW)
         .status();
 }
 
@@ -202,15 +214,7 @@ fn pin_to_taskbar(exe_path: &str) {
          if ($verb) {{ $verb.DoIt() }}",
         exe = exe_path,
     );
-    let _ = std::process::Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            &script,
-        ])
-        .status();
+    run_powershell_hidden(&script);
 }
 
 fn settings_command() {

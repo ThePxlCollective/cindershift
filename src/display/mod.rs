@@ -23,6 +23,12 @@ pub trait Display {
     fn apply(&mut self, target: ScreenTarget);
     /// Switch the on demand red light mode.
     fn set_red_mode(&mut self, mode: RedMode);
+    /// Remember the screen's current color state so it can be put back exactly as
+    /// it was when Cindershift exits. Called once at startup, before any change.
+    /// The default does nothing; platforms that can snapshot their gamma override
+    /// it. Never call this after adjusting the screen, or the "original" it saves
+    /// would already be Cindershift's own tint.
+    fn capture_baseline(&mut self) {}
 }
 
 /// Hand back the display driver for whatever operating system we are on, ready

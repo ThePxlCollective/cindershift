@@ -708,6 +708,9 @@ mod windows {
     /// starts the daily cycle, waits, and restores the screen on the way out.
     pub fn run() {
         let mut display = display::active();
+        // Remember the screen exactly as the user has it right now, before we
+        // touch anything, so quitting restores it precisely (see Display::drop).
+        display.capture_baseline();
         let mut config = Config::load();
         // Quit is a fixed built-in; the action hotkeys come from the user's
         // bindings. SAFETY: registering a global hotkey against this thread's queue.

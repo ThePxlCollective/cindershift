@@ -74,6 +74,7 @@ extern "system" {
     ) -> Handle;
     fn DeleteDC(context: Handle) -> i32;
     fn SetDeviceGammaRamp(context: Handle, ramp: *const u16) -> i32;
+    fn GetDeviceGammaRamp(context: Handle, ramp: *mut u16) -> i32;
 }
 
 /// Matches the Windows DISPLAY_DEVICEW struct. Field order and sizes must stay
@@ -102,6 +103,12 @@ pub struct WindowsDisplay {
     /// to put it back.
     cursor_red: bool,
     red_mode: RedMode,
+    /// Each display's gamma ramp as it was before Cindershift touched anything,
+    /// paired with the display's device name. Filled by `capture_baseline`; empty
+    /// until then. On exit these are put back so the screen returns exactly to how
+    /// the user had it (respecting any other color tool they were running). When
+    /// empty we fall back to a plain neutral ramp so we never leave a tint behind.
+    original_ramps: Vec<([u16; 32], [u16; RAMP])>,
 }
 
 impl WindowsDisplay {
@@ -128,6 +135,7 @@ impl WindowsDisplay {
                 ready,
                 cursor_red: false,
                 red_mode: RedMode::Off,
+                original_ramps: Vec::new(),
             }
         }
     }
@@ -197,6 +205,10 @@ impl Display for WindowsDisplay {
         self.apply_effect(&effect);
         self.follow_with_cursor(mode);
     }
+
+    fn capture_baseline(&mut self) {
+        self.original_ramps = capture_ramps();
+    }
 }
 
 /// Apply a warmth and brightness target directly to all displays. Used by the
@@ -228,11 +240,91 @@ impl Drop for WindowsDisplay {
                 unsafe { stop() };
             }
         }
-        // Put the gamma back to a plain, neutral ramp on every display.
-        apply_ramp_to_all(&identity_ramp());
+        // Restore each display's gamma to exactly what it was when we started. If
+        // we never captured a baseline (or a display is new since then), fall back
+        // to a plain neutral ramp so the screen is never left tinted.
+        restore_ramps(&self.original_ramps);
         if !self.library.is_null() {
             // SAFETY: releasing the library we loaded in `new`.
             unsafe { FreeLibrary(self.library) };
+        }
+    }
+}
+
+/// Read the current gamma ramp of every attached display, paired with its device
+/// name, so it can be restored on exit. A display whose ramp cannot be read is
+/// skipped; it will fall back to a neutral ramp at restore time.
+fn capture_ramps() -> Vec<([u16; 32], [u16; RAMP])> {
+    const ATTACHED_TO_DESKTOP: u32 = 0x0000_0001;
+    let display = wide("DISPLAY");
+    let mut ramps = Vec::new();
+    // SAFETY: walk the display devices, open a context for each attached one, read
+    // its gamma ramp, and release the context. Every handle is checked.
+    unsafe {
+        let mut index = 0;
+        loop {
+            let mut device: DisplayDevice = mem::zeroed();
+            device.cb = mem::size_of::<DisplayDevice>() as u32;
+            if EnumDisplayDevicesW(std::ptr::null(), index, &mut device, 0) == 0 {
+                break;
+            }
+            index += 1;
+            if device.state_flags & ATTACHED_TO_DESKTOP == 0 {
+                continue;
+            }
+            let context = CreateDCW(
+                display.as_ptr(),
+                device.device_name.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+            );
+            if !context.is_null() {
+                let mut ramp = [0u16; RAMP];
+                if GetDeviceGammaRamp(context, ramp.as_mut_ptr()) != 0 {
+                    ramps.push((device.device_name, ramp));
+                }
+                DeleteDC(context);
+            }
+        }
+    }
+    ramps
+}
+
+/// Put each display's gamma back to the ramp captured at startup. Any display we
+/// have no captured ramp for (none captured, or a monitor plugged in since) gets a
+/// neutral ramp so it is never left tinted.
+fn restore_ramps(saved: &[([u16; 32], [u16; RAMP])]) {
+    const ATTACHED_TO_DESKTOP: u32 = 0x0000_0001;
+    let display = wide("DISPLAY");
+    let neutral = identity_ramp();
+    // SAFETY: walk the display devices and set each attached one's gamma ramp back.
+    unsafe {
+        let mut index = 0;
+        loop {
+            let mut device: DisplayDevice = mem::zeroed();
+            device.cb = mem::size_of::<DisplayDevice>() as u32;
+            if EnumDisplayDevicesW(std::ptr::null(), index, &mut device, 0) == 0 {
+                break;
+            }
+            index += 1;
+            if device.state_flags & ATTACHED_TO_DESKTOP == 0 {
+                continue;
+            }
+            let ramp = saved
+                .iter()
+                .find(|(name, _)| *name == device.device_name)
+                .map(|(_, r)| r)
+                .unwrap_or(&neutral);
+            let context = CreateDCW(
+                display.as_ptr(),
+                device.device_name.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+            );
+            if !context.is_null() {
+                SetDeviceGammaRamp(context, ramp.as_ptr());
+                DeleteDC(context);
+            }
         }
     }
 }
