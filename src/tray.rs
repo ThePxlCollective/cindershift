@@ -25,12 +25,26 @@ const WM_NULL: u32 = 0x0000;
 const WM_TRAY: u32 = 0x0401; // WM_USER + 1
 const WM_LBUTTONDBLCLK: u32 = 0x0203;
 const WM_RBUTTONUP: u32 = 0x0205;
+const WM_CONTEXTMENU: u32 = 0x007B;
 
 const NIF_MESSAGE: u32 = 0x00000001;
 const NIF_ICON: u32 = 0x00000002;
 const NIF_TIP: u32 = 0x00000004;
+const NIF_GUID: u32 = 0x00000020;
 const NIM_ADD: u32 = 0x00000000;
 const NIM_DELETE: u32 = 0x00000002;
+const NIM_SETVERSION: u32 = 0x00000004;
+const NOTIFYICON_VERSION_4: u32 = 4;
+
+// A stable GUID so Windows remembers the icon's tray position after the user
+// drags it once. Do not change this — a new GUID = the position is forgotten.
+// {B3C7A21E-9F4D-4B1A-8E2D-5F6A7C8D9E0F}
+const CINDERSHIFT_GUID: [u8; 16] = [
+    0x1E, 0xA2, 0xC7, 0xB3, // Data1 LE
+    0x4D, 0x9F,             // Data2 LE
+    0x1A, 0x4B,             // Data3 LE
+    0x8E, 0x2D, 0x5F, 0x6A, 0x7C, 0x8D, 0x9E, 0x0F,
+];
 
 // Keeps the hidden host window off the taskbar and out of Alt+Tab. Unlike a
 // message-only window it is still a real top-level window, so it receives the
@@ -55,15 +69,25 @@ static SETTINGS_OPEN: AtomicBool = AtomicBool::new(false);
 static ICON: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 
+// Full NOTIFYICONDATAW (976 bytes on 64-bit). The layout is carefully matched to
+// the Windows SDK struct — do not reorder or add fields without checking alignment.
 #[repr(C)]
 struct NotifyIconData {
     cb_size: u32,
-    hwnd: HWND,
+    hwnd: HWND,               // aligned to 8, so 4 bytes implicit pad before this
     uid: u32,
     u_flags: u32,
     u_callback_message: u32,
-    h_icon: HICON,
+    h_icon: HICON,            // aligned to 8, so 4 bytes implicit pad before this
     sz_tip: [u16; 128],
+    dw_state: u32,
+    dw_state_mask: u32,
+    sz_info: [u16; 256],
+    u_version: u32,
+    sz_info_title: [u16; 64],
+    dw_info_flags: u32,
+    guid_item: [u8; 16],      // GUID — 1-byte aligned, no pad needed here
+    h_balloon_icon: HICON,
 }
 
 #[repr(C)]
@@ -227,11 +251,27 @@ unsafe fn add_icon(hwnd: HWND) -> bool {
     data.cb_size = mem::size_of::<NotifyIconData>() as u32;
     data.hwnd = hwnd;
     data.uid = TRAY_UID;
-    data.u_flags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    data.u_flags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_GUID;
     data.u_callback_message = WM_TRAY;
     data.h_icon = ICON.load(Ordering::SeqCst);
     data.sz_tip = tip;
-    Shell_NotifyIconW(NIM_ADD, &mut data) != 0
+    data.guid_item = CINDERSHIFT_GUID;
+
+    if Shell_NotifyIconW(NIM_ADD, &mut data) == 0 {
+        return false;
+    }
+
+    // NOTIFYICON_VERSION_4: right-click arrives as WM_CONTEXTMENU so popup menus
+    // work correctly, and Windows remembers the icon's tray position via the GUID.
+    let mut ver: NotifyIconData = mem::zeroed();
+    ver.cb_size = mem::size_of::<NotifyIconData>() as u32;
+    ver.hwnd = hwnd;
+    ver.uid = TRAY_UID;
+    ver.guid_item = CINDERSHIFT_GUID;
+    ver.u_version = NOTIFYICON_VERSION_4;
+    Shell_NotifyIconW(NIM_SETVERSION, &mut ver);
+
+    true
 }
 
 impl Drop for Tray {
@@ -241,6 +281,7 @@ impl Drop for Tray {
             data.cb_size = mem::size_of::<NotifyIconData>() as u32;
             data.hwnd = self.hwnd;
             data.uid = TRAY_UID;
+            data.guid_item = CINDERSHIFT_GUID;
             Shell_NotifyIconW(NIM_DELETE, &mut data);
             DestroyWindow(self.hwnd);
             DestroyIcon(self.icon);
@@ -260,7 +301,9 @@ unsafe extern "system" fn tray_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
     match msg {
         WM_TRAY => {
             match (lp & 0xFFFF) as u32 {
-                WM_RBUTTONUP => show_menu(hwnd),
+                // Version 4 sends WM_CONTEXTMENU for right-click; older shells
+                // send WM_RBUTTONUP. Handle both so the menu always appears.
+                WM_RBUTTONUP | WM_CONTEXTMENU => show_menu(hwnd),
                 WM_LBUTTONDBLCLK => open_settings(),
                 _ => {}
             }

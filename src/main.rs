@@ -94,6 +94,47 @@ fn install_command() {
         );
         println!("Run `cindershift autostart on` manually if you want launch-at-login.");
     }
+
+    #[cfg(target_os = "windows")]
+    create_shortcuts(&path_str);
+}
+
+/// Create a desktop shortcut and a Start Menu shortcut using PowerShell's
+/// WScript.Shell COM object, so the user can pin or launch without the tray.
+#[cfg(target_os = "windows")]
+fn create_shortcuts(exe_path: &str) {
+    let desktop = match std::env::var("USERPROFILE") {
+        Ok(p) => format!(r"{}\Desktop\Cindershift.lnk", p),
+        Err(_) => return,
+    };
+    let start_menu = match std::env::var("APPDATA") {
+        Ok(p) => format!(
+            r"{}\Microsoft\Windows\Start Menu\Programs\Cindershift.lnk",
+            p
+        ),
+        Err(_) => return,
+    };
+
+    for lnk in &[desktop, start_menu] {
+        let script = format!(
+            r#"$ws = New-Object -ComObject WScript.Shell; \
+$s = $ws.CreateShortcut('{lnk}'); \
+$s.TargetPath = '{exe_path}'; \
+$s.Description = 'Cindershift — daily screen warmth and brightness'; \
+$s.Save()"#,
+            lnk = lnk,
+            exe_path = exe_path
+        );
+        let _ = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script])
+            .status();
+    }
+
+    println!();
+    println!("Shortcuts created on your Desktop and in the Start Menu.");
+    println!("Cindershift runs in the system tray. On Windows 11 it may start in");
+    println!("the hidden-icon overflow (^ arrow). Drag it to the visible tray area");
+    println!("to pin it — Windows will remember the position after that.");
 }
 
 fn autostart_command(action: Option<&str>) {

@@ -150,6 +150,13 @@ const HIT_CLEAR0: u8 = 50; // + index (0..4), the clear x
 const HIT_LOC_CHANGE: u8 = 60; // "Set..." link on location row
 const HIT_SET_LOC: u8 = 62; // Set button on location page
 const HIT_CLEAR_LOC: u8 = 63; // Clear button on location page
+const HIT_CURVE: u8 = 64;        // "Curve" button on main page → opens editor
+const HIT_CURVE_TAB_W: u8 = 70;  // Warmth tab on curve editor
+const HIT_CURVE_TAB_B: u8 = 71;  // Brightness tab on curve editor
+const HIT_CURVE_RESET: u8 = 72;  // Reset to default on curve editor
+const HIT_CURVE_SAVE: u8 = 73;   // Save on curve editor
+const HIT_CURVE_GRAPH: u8 = 74;  // Empty graph area (add a point on click)
+const HIT_CURVE_PT: u8 = 80;     // + index (up to 16 points max)
 
 // Bindings page geometry.
 const BIND_TOP: i32 = 68;
@@ -159,6 +166,17 @@ const BIND_ROW_H: i32 = 54;
 const PAGE_MAIN: u8 = 0;
 const PAGE_BINDINGS: u8 = 1;
 const PAGE_LOCATION: u8 = 2;
+const PAGE_CURVE: u8 = 3;
+
+// Curve editor graph area in client coordinates.
+const CG_L: i32 = 24;
+const CG_R: i32 = 416;
+const CG_T: i32 = 130;
+const CG_B: i32 = 340;
+const CG_W: i32 = CG_R - CG_L;
+const CG_H: i32 = CG_B - CG_T;
+// Radius (px) within which a click selects/drags a curve point.
+const PT_HIT_R: i32 = 12;
 
 struct State {
     day_cycle: bool,
@@ -178,6 +196,10 @@ struct State {
     geocode_failed: bool,          // true after a failed city lookup
     edit_city: HWND,               // null except when PAGE_LOCATION is showing
     hbr_edit: Handle,              // background brush for EDIT controls (campfire palette)
+    curve_warmth: Curve,           // working copy of warmth curve for the editor
+    curve_bright: Curve,           // working copy of brightness curve for the editor
+    curve_tab: u8,                 // 0 = warmth, 1 = brightness
+    curve_drag: Option<usize>,     // index of point being dragged, or None
     f_title: Handle,
     f_label: Handle,
     f_value: Handle,
@@ -539,6 +561,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             on_lbutton_up(hwnd);
             0
         }
+        0x0204 /* WM_RBUTTONDOWN */ => {
+            on_rbutton_down(hwnd, lp);
+            0
+        }
         WM_KEYDOWN => {
             on_key_down(hwnd, wp as u32);
             0
@@ -607,7 +633,7 @@ unsafe fn on_create(hwnd: HWND, lp: LPARAM) -> LRESULT {
         drag: HIT_NONE,
         hovered: HIT_NONE,
         page: PAGE_MAIN,
-        bindings: config.bindings,
+        bindings: config.bindings.clone(),
         capturing: None,
         last_bright: crate::runtime::current_bright(),
         last_warmth: crate::runtime::current_warmth(),
@@ -617,6 +643,10 @@ unsafe fn on_create(hwnd: HWND, lp: LPARAM) -> LRESULT {
         geocode_failed: false,
         edit_city: std::ptr::null_mut(),
         hbr_edit: CreateSolidBrush(SURFACE),
+        curve_warmth: config.warmth.clone(),
+        curve_bright: config.brightness.clone(),
+        curve_tab: 0,
+        curve_drag: None,
         f_title: mkfont(-22, 600),
         f_label: mkfont(-16, 500),
         f_value: mkfont(-16, 600),
@@ -715,6 +745,26 @@ fn r_loc_clear_btn() -> Rect {
 fn r_header() -> Rect {
     rect(0, 0, W, 52)
 }
+// "Curve" button, left of "Keys" in the main-page header.
+fn r_curve_btn() -> Rect {
+    rect(W - 168, 12, W - 108, 42)
+}
+// Curve editor tab pill and individual tabs.
+fn r_curve_tab_pill() -> Rect {
+    rect(24, 62, 416, 96)
+}
+fn r_curve_tab_w() -> Rect {
+    rect(24, 62, 220, 96)
+}
+fn r_curve_tab_b() -> Rect {
+    rect(220, 62, 416, 96)
+}
+fn r_curve_reset() -> Rect {
+    rect(84, 358, 196, 390)
+}
+fn r_curve_save() -> Rect {
+    rect(196, 358, 416, 390)
+}
 fn r_bind_combo(i: i32) -> Rect {
     let top = BIND_TOP + i * BIND_ROW_H;
     rect(176, top, 388, top + 40)
@@ -730,6 +780,9 @@ fn hit_test(x: i32, y: i32, day_cycle: bool) -> u8 {
     }
     if r_gear().contains(x, y) {
         return HIT_GEAR;
+    }
+    if r_curve_btn().contains(x, y) {
+        return HIT_CURVE;
     }
     for i in 0..4 {
         if r_swatch(i).contains(x, y) {
@@ -797,6 +850,70 @@ fn hit_test_bindings(x: i32, y: i32) -> u8 {
     HIT_NONE
 }
 
+fn hit_test_curve(x: i32, y: i32, state: &State) -> u8 {
+    if r_close().contains(x, y) {
+        return HIT_CLOSE;
+    }
+    if r_back().contains(x, y) {
+        return HIT_BACK;
+    }
+    if r_curve_tab_w().contains(x, y) {
+        return HIT_CURVE_TAB_W;
+    }
+    if r_curve_tab_b().contains(x, y) {
+        return HIT_CURVE_TAB_B;
+    }
+    if r_curve_reset().contains(x, y) {
+        return HIT_CURVE_RESET;
+    }
+    if r_curve_save().contains(x, y) {
+        return HIT_CURVE_SAVE;
+    }
+    // Check control points first — they take priority over the graph background.
+    let curve = if state.curve_tab == 0 {
+        &state.curve_warmth
+    } else {
+        &state.curve_bright
+    };
+    for (i, pt) in curve.points().iter().enumerate() {
+        let (px, py) = curve_to_screen(pt.hour, pt.value, state.curve_tab);
+        let dx = x - px;
+        let dy = y - py;
+        if dx * dx + dy * dy <= PT_HIT_R * PT_HIT_R {
+            return HIT_CURVE_PT + i as u8;
+        }
+    }
+    if x >= CG_L && x <= CG_R && y >= CG_T && y <= CG_B {
+        return HIT_CURVE_GRAPH;
+    }
+    HIT_NONE
+}
+
+/// Map a curve point (hour 0-24, value in curve units) to card coordinates.
+fn curve_to_screen(hour: f32, value: f32, tab: u8) -> (i32, i32) {
+    let px = CG_L + ((hour / 24.0) * CG_W as f32) as i32;
+    let (min, max) = if tab == 0 {
+        (1000.0f32, 10000.0)
+    } else {
+        (0.0f32, 1.0)
+    };
+    let t = ((value - min) / (max - min)).clamp(0.0, 1.0);
+    let py = CG_B - (t * CG_H as f32) as i32;
+    (px, py)
+}
+
+/// Map card coordinates back to curve units.
+fn screen_to_curve(px: i32, py: i32, tab: u8) -> (f32, f32) {
+    let hour = ((px - CG_L) as f32 / CG_W as f32 * 24.0).clamp(0.0, 24.0);
+    let t = (1.0 - (py - CG_T) as f32 / CG_H as f32).clamp(0.0, 1.0);
+    let (min, max) = if tab == 0 {
+        (1000.0f32, 10000.0)
+    } else {
+        (0.0f32, 1.0)
+    };
+    (hour, min + t * (max - min))
+}
+
 fn knob_x(value: i32, min: i32, max: i32) -> i32 {
     let t = (value - min) as f32 / (max - min) as f32;
     TRACK_L + (t.clamp(0.0, 1.0) * TRACK_W as f32) as i32
@@ -824,6 +941,10 @@ unsafe fn on_lbutton_down(hwnd: HWND, lp: LPARAM) {
         on_location_click(hwnd, state, x, y);
         return;
     }
+    if state.page == PAGE_CURVE {
+        on_curve_click(hwnd, state, x, y);
+        return;
+    }
 
     match hit_test(x, y, state.day_cycle) {
         HIT_CLOSE => {
@@ -835,6 +956,17 @@ unsafe fn on_lbutton_down(hwnd: HWND, lp: LPARAM) {
             state.page = PAGE_BINDINGS;
             state.capturing = None;
             crate::runtime::request_suspend_hotkeys();
+            repaint(hwnd);
+        }
+        HIT_CURVE => {
+            // Load a fresh copy of the curves so the editor starts from what is
+            // actually saved, not from whatever the runtime is currently running.
+            let fresh = Config::load();
+            state.curve_warmth = fresh.warmth;
+            state.curve_bright = fresh.brightness;
+            state.curve_tab = 0;
+            state.curve_drag = None;
+            state.page = PAGE_CURVE;
             repaint(hwnd);
         }
         HIT_HEADER => {
@@ -964,6 +1096,71 @@ unsafe fn on_location_click(hwnd: HWND, state: &mut State, x: i32, y: i32) {
         }
         _ => {}
     }
+}
+
+/// A click while the curve editor is showing.
+unsafe fn on_curve_click(hwnd: HWND, state: &mut State, x: i32, y: i32) {
+    match hit_test_curve(x, y, state) {
+        HIT_CLOSE => {
+            DestroyWindow(hwnd);
+        }
+        HIT_BACK => {
+            state.page = PAGE_MAIN;
+            state.curve_drag = None;
+            repaint(hwnd);
+        }
+        HIT_CURVE_TAB_W => {
+            state.curve_tab = 0;
+            state.curve_drag = None;
+            repaint(hwnd);
+        }
+        HIT_CURVE_TAB_B => {
+            state.curve_tab = 1;
+            state.curve_drag = None;
+            repaint(hwnd);
+        }
+        HIT_CURVE_RESET => {
+            let d = Config::default();
+            if state.curve_tab == 0 {
+                state.curve_warmth = d.warmth;
+            } else {
+                state.curve_bright = d.brightness;
+            }
+            state.curve_drag = None;
+            repaint(hwnd);
+        }
+        HIT_CURVE_SAVE => {
+            save_curves(state);
+            state.page = PAGE_MAIN;
+            repaint(hwnd);
+        }
+        HIT_CURVE_GRAPH => {
+            // Add a point where the user clicked.
+            let (hour, value) = screen_to_curve(x, y, state.curve_tab);
+            if state.curve_tab == 0 {
+                state.curve_warmth.add_point(hour, value);
+            } else {
+                state.curve_bright.add_point(hour, value);
+            }
+            repaint(hwnd);
+        }
+        h if h >= HIT_CURVE_PT && (h - HIT_CURVE_PT) < 16 => {
+            // Start dragging this point.
+            let idx = (h - HIT_CURVE_PT) as usize;
+            state.curve_drag = Some(idx);
+            SetCapture(hwnd);
+        }
+        _ => {}
+    }
+}
+
+/// Write the working curves to the config file. The runtime will pick them up
+/// on its next 60-second tick (it's paused while settings is open anyway).
+fn save_curves(state: &State) {
+    let mut config = Config::load();
+    config.warmth = state.curve_warmth.clone();
+    config.brightness = state.curve_bright.clone();
+    config.save();
 }
 
 /// Navigate to the location page: create a single city-name EDIT control.
@@ -1162,6 +1359,22 @@ unsafe fn on_mouse_move(hwnd: HWND, lp: LPARAM) {
         state.bright = value_from_x(x, BRIGHT_MIN, BRIGHT_MAX);
         push_preview(hwnd);
         repaint(hwnd);
+    } else if state.page == PAGE_CURVE {
+        if let Some(idx) = state.curve_drag {
+            let (hour, value) = screen_to_curve(x, y, state.curve_tab);
+            if state.curve_tab == 0 {
+                state.curve_warmth.drag_point(idx, hour, value);
+            } else {
+                state.curve_bright.drag_point(idx, hour, value);
+            }
+            repaint(hwnd);
+        } else {
+            let h = hit_test_curve(x, y, state);
+            if h != state.hovered {
+                state.hovered = h;
+                repaint(hwnd);
+            }
+        }
     } else {
         let h = match state.page {
             PAGE_BINDINGS => hit_test_bindings(x, y),
@@ -1185,6 +1398,33 @@ unsafe fn on_lbutton_up(hwnd: HWND) {
         state.drag = HIT_NONE;
         ReleaseCapture();
     }
+    if state.curve_drag.is_some() {
+        state.curve_drag = None;
+        ReleaseCapture();
+    }
+}
+
+unsafe fn on_rbutton_down(hwnd: HWND, lp: LPARAM) {
+    let (x, y) = lparam_xy(lp);
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut State;
+    if ptr.is_null() {
+        return;
+    }
+    let state = &mut *ptr;
+    if state.page != PAGE_CURVE {
+        return;
+    }
+    // Right-click on a curve point removes it (the Curve type guards against < 2).
+    let h = hit_test_curve(x, y, state);
+    if h >= HIT_CURVE_PT && (h - HIT_CURVE_PT) < 16 {
+        let idx = (h - HIT_CURVE_PT) as usize;
+        if state.curve_tab == 0 {
+            state.curve_warmth.remove_point(idx);
+        } else {
+            state.curve_bright.remove_point(idx);
+        }
+        repaint(hwnd);
+    }
 }
 
 unsafe fn save(state: &mut State) {
@@ -1193,9 +1433,14 @@ unsafe fn save(state: &mut State) {
     config.const_warmth = state.warmth as f32;
     config.const_bright = state.bright as f32 / 100.0;
     if state.day_cycle {
-        let d = Config::default();
-        config.warmth = d.warmth;
-        config.brightness = d.brightness;
+        // Keep whatever curve is saved — the curve editor owns this. If the
+        // config somehow has a flat single-point curve (e.g. first install),
+        // seed from the default so the day cycle has something sensible to run.
+        if config.warmth.points().len() <= 1 {
+            let d = Config::default();
+            config.warmth = d.warmth;
+            config.brightness = d.brightness;
+        }
     } else {
         config.warmth = Curve::new(vec![(0.0, state.warmth as f32)]);
         config.brightness = Curve::new(vec![(0.0, state.bright as f32 / 100.0)]);
@@ -1315,6 +1560,10 @@ unsafe fn draw_card(dc: Handle, state: &State) {
         draw_location_page(dc, state);
         return;
     }
+    if state.page == PAGE_CURVE {
+        draw_curve_page(dc, state);
+        return;
+    }
 
     // Header: wordmark, gear, and close ✕.
     text(
@@ -1325,6 +1574,8 @@ unsafe fn draw_card(dc: Handle, state: &State) {
         TEXT,
         state.f_title,
     );
+    let curve_color = if state.hovered == HIT_CURVE { EMBER } else { TEXT_MUTED };
+    text(dc, "Curve", &r_curve_btn(), CENTER, curve_color, state.f_small);
     let keys_color = if state.hovered == HIT_GEAR { EMBER } else { TEXT_MUTED };
     text(dc, "Keys", &r_gear(), CENTER, keys_color, state.f_small);
     draw_close(dc, state.hovered == HIT_CLOSE);
@@ -1518,6 +1769,143 @@ unsafe fn draw_card(dc: Handle, state: &State) {
     }
     outline_round(dc, &cancel, 9, SURFACE_HI, 1);
     text(dc, "Cancel", &cancel, CENTER, TEXT, state.f_label);
+}
+
+unsafe fn draw_curve_page(dc: Handle, state: &State) {
+    draw_back(dc, state.hovered == HIT_BACK);
+    text(dc, "Curve editor", &rect(52, 12, 320, 42), LEFT, TEXT, state.f_title);
+    draw_close(dc, state.hovered == HIT_CLOSE);
+
+    // Tab pill: Warmth / Brightness.
+    solid_round(dc, &r_curve_tab_pill(), 17, SURFACE);
+    let active_tab = if state.curve_tab == 0 {
+        r_curve_tab_w()
+    } else {
+        r_curve_tab_b()
+    };
+    let inset = rect(
+        active_tab.left + 3,
+        active_tab.top + 3,
+        active_tab.right - 3,
+        active_tab.bottom - 3,
+    );
+    solid_round(dc, &inset, 14, EMBER);
+    text(
+        dc,
+        "Warmth",
+        &r_curve_tab_w(),
+        CENTER,
+        if state.curve_tab == 0 { INK } else { TEXT_MUTED },
+        state.f_value,
+    );
+    text(
+        dc,
+        "Brightness",
+        &r_curve_tab_b(),
+        CENTER,
+        if state.curve_tab == 1 { INK } else { TEXT_MUTED },
+        state.f_value,
+    );
+
+    // Axis hint labels.
+    let (min_label, max_label) = if state.curve_tab == 0 {
+        ("1000 K", "10000 K")
+    } else {
+        ("0%", "100%")
+    };
+    text(dc, min_label, &rect(CG_L, CG_B + 4, CG_L + 80, CG_B + 20), LEFT, TEXT_MUTED, state.f_small);
+    text(dc, max_label, &rect(CG_L, CG_T - 18, CG_L + 80, CG_T - 2), LEFT, TEXT_MUTED, state.f_small);
+    // Hour labels along the bottom.
+    for h in [0i32, 6, 12, 18, 24] {
+        let px = CG_L + (h as f32 / 24.0 * CG_W as f32) as i32;
+        let label = format!("{:02}:00", h % 24);
+        let lw = 36i32;
+        text(dc, &label, &rect(px - lw / 2, CG_B + 4, px + lw / 2, CG_B + 20), CENTER, TEXT_MUTED, state.f_small);
+    }
+
+    // Graph background.
+    solid_round(dc, &rect(CG_L, CG_T, CG_R, CG_B), 6, SURFACE);
+
+    // Subtle grid lines at hour marks and at 25%/50%/75% of value range.
+    let grid_pen = CreatePen(0, 1, rgb(60, 54, 48));
+    let old_pen = SelectObject(dc, grid_pen);
+    for h in [6i32, 12, 18] {
+        let px = CG_L + (h as f32 / 24.0 * CG_W as f32) as i32;
+        MoveToEx(dc, px, CG_T, std::ptr::null_mut());
+        LineTo(dc, px, CG_B);
+    }
+    for q in [1i32, 2, 3] {
+        let py = CG_B - (q * CG_H / 4);
+        MoveToEx(dc, CG_L, py, std::ptr::null_mut());
+        LineTo(dc, CG_R, py);
+    }
+    SelectObject(dc, old_pen);
+    DeleteObject(grid_pen);
+
+    // Draw the curve as a polyline between sorted control points.
+    let curve = if state.curve_tab == 0 {
+        &state.curve_warmth
+    } else {
+        &state.curve_bright
+    };
+    let pts = curve.points();
+    if pts.len() >= 2 {
+        let curve_pen = CreatePen(0, 2, EMBER);
+        let old_pen = SelectObject(dc, curve_pen);
+        // Extend a flat line to the left and right edges so the curve fills the graph.
+        let (x0, y0) = curve_to_screen(0.0, pts[0].value, state.curve_tab);
+        MoveToEx(dc, CG_L, y0, std::ptr::null_mut());
+        LineTo(dc, x0, y0);
+        for pt in pts {
+            let (px, py) = curve_to_screen(pt.hour, pt.value, state.curve_tab);
+            LineTo(dc, px, py);
+        }
+        let last = &pts[pts.len() - 1];
+        let (xl, yl) = curve_to_screen(last.hour, last.value, state.curve_tab);
+        MoveToEx(dc, xl, yl, std::ptr::null_mut());
+        LineTo(dc, CG_R, yl);
+        SelectObject(dc, old_pen);
+        DeleteObject(curve_pen);
+    }
+
+    // Draw control points as circles.
+    for (i, pt) in pts.iter().enumerate() {
+        let (px, py) = curve_to_screen(pt.hour, pt.value, state.curve_tab);
+        let hovering = state.hovered == HIT_CURVE_PT + i as u8;
+        let dragging = state.curve_drag == Some(i);
+        let (fill, ring, ring_w) = if dragging || hovering {
+            (EMBER_HI, TEXT, 2)
+        } else {
+            (EMBER, RING_IDLE, 1)
+        };
+        fill_circle(dc, px, py, 7, fill, ring, ring_w);
+    }
+
+    // Reset and Save buttons.
+    let reset_hover = state.hovered == HIT_CURVE_RESET;
+    if reset_hover {
+        solid_round(dc, &r_curve_reset(), 9, SURFACE_HI);
+    }
+    outline_round(dc, &r_curve_reset(), 9, SURFACE_HI, 1);
+    text(dc, "Reset", &r_curve_reset(), CENTER, if reset_hover { EMBER_HI } else { TEXT }, state.f_label);
+
+    solid_round(
+        dc,
+        &r_curve_save(),
+        9,
+        if state.hovered == HIT_CURVE_SAVE { EMBER_HI } else { EMBER },
+    );
+    text(dc, "Save", &r_curve_save(), CENTER, INK, state.f_value);
+
+    // Instruction hint.
+    text(
+        dc,
+        "Click graph to add \u{00B7} drag to move \u{00B7} right-click to remove",
+        &rect(24, 400, 416, 418),
+        CENTER,
+        TEXT_MUTED,
+        state.f_small,
+    );
 }
 
 unsafe fn draw_segments(dc: Handle, state: &State) {
