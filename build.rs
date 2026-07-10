@@ -13,6 +13,14 @@ fn embed_icon() {
 
     let mut res = winresource::WindowsResource::new();
     res.set_icon("assets/cindershift.ico");
+    // Version info so Task Manager, Explorer's Properties, and the process list
+    // show a friendly "Cindershift" name and description rather than the raw
+    // executable name.
+    res.set("FileDescription", "Cindershift");
+    res.set("ProductName", "Cindershift");
+    res.set("OriginalFilename", "cindershift.exe");
+    res.set("CompanyName", "Cindershift");
+    res.set("LegalCopyright", "MIT License");
 
     // winresource sometimes fails to auto-locate the Windows SDK's rc.exe when
     // the registry-recorded SDK version doesn't match the installed bin folder.

@@ -341,7 +341,30 @@ unsafe extern "system" fn tray_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
     }
 }
 
-fn open_settings() {
+/// Whether another Cindershift instance is already running, detected by looking
+/// for its tray host window. Used to keep a single instance and to route a
+/// second launch to the one already running.
+pub fn instance_running() -> bool {
+    unsafe { !FindWindowW(wide("CinderTray").as_ptr(), std::ptr::null()).is_null() }
+}
+
+/// Ask an already-running instance to open its Settings window. Returns false if
+/// no instance is running. Used so clicking the desktop icon while Cindershift is
+/// already in the tray brings up Settings instead of launching a second copy.
+pub fn signal_open_settings() -> bool {
+    unsafe {
+        let hwnd = FindWindowW(wide("CinderTray").as_ptr(), std::ptr::null());
+        if hwnd.is_null() {
+            return false;
+        }
+        PostMessageW(hwnd, WM_COMMAND, ID_SETTINGS, 0);
+        true
+    }
+}
+
+/// Open the Settings window on this instance. Public so the runtime can show it
+/// right after startup when the user launched Cindershift by clicking its icon.
+pub fn open_settings() {
     // If there's an existing settings window, surface it rather than
     // ignoring the click or trying to open a second one.
     if SETTINGS_OPEN.load(Ordering::SeqCst) {

@@ -143,6 +143,7 @@ const HIT_WARMTH: u8 = 5;
 const HIT_BRIGHT: u8 = 6;
 const HIT_SAVE: u8 = 7;
 const HIT_CANCEL: u8 = 8;
+const HIT_QUIT: u8 = 10;
 const HIT_GEAR: u8 = 9;
 const HIT_BACK: u8 = 20;
 const HIT_SWATCH0: u8 = 30; // + index (0..3)
@@ -702,6 +703,9 @@ fn r_save() -> Rect {
 fn r_cancel() -> Rect {
     rect(312, 418, 416, 450)
 }
+fn r_quit() -> Rect {
+    rect(24, 418, 128, 450)
+}
 fn r_loc_row() -> Rect {
     rect(24, 362, 416, 386)
 }
@@ -756,6 +760,9 @@ fn hit_test(x: i32, y: i32, day_cycle: bool) -> u8 {
     }
     if r_cancel().contains(x, y) {
         return HIT_CANCEL;
+    }
+    if r_quit().contains(x, y) {
+        return HIT_QUIT;
     }
     if !day_cycle && r_warmth_row().contains(x, y) {
         return HIT_WARMTH;
@@ -885,6 +892,12 @@ unsafe fn on_lbutton_down(hwnd: HWND, lp: LPARAM) {
             DestroyWindow(hwnd);
         }
         HIT_CANCEL => {
+            DestroyWindow(hwnd);
+        }
+        HIT_QUIT => {
+            // Shut Cindershift down entirely: tell the running app to quit (which
+            // restores the screen), then close this window.
+            crate::runtime::request_quit();
             DestroyWindow(hwnd);
         }
         h if (HIT_SWATCH0..HIT_SWATCH0 + 4).contains(&h) => {
@@ -1525,6 +1538,15 @@ unsafe fn draw_card(dc: Handle, state: &State) {
     }
     outline_round(dc, &cancel, 9, SURFACE_HI, 1);
     text(dc, "Cancel", &cancel, CENTER, TEXT, state.f_label);
+
+    // Quit button (bottom-left): shuts Cindershift down entirely.
+    let quit = r_quit();
+    if state.hovered == HIT_QUIT {
+        solid_round(dc, &quit, 9, rgb(140, 54, 50));
+    }
+    outline_round(dc, &quit, 9, SURFACE_HI, 1);
+    let quit_color = if state.hovered == HIT_QUIT { TEXT } else { TEXT_MUTED };
+    text(dc, "Quit", &quit, CENTER, quit_color, state.f_label);
 }
 
 unsafe fn draw_segments(dc: Handle, state: &State) {

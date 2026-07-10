@@ -41,21 +41,47 @@ fn main() {
         Some("reset") => runtime::reset(),
         Some("autostart") => autostart_command(args.next().as_deref()),
         Some("location") => location_command(args),
+        Some("open") => open_command(),
         _ => run_or_setup(),
     }
 }
 
-/// On first launch (binary not in the install location) show the setup wizard.
-/// If already installed, go straight to the runtime.
+/// The default launch (used by autostart at login and by the very first run of a
+/// downloaded binary). Shows the setup wizard when not yet installed, otherwise
+/// runs quietly in the tray. Stays a single instance: if Cindershift is already
+/// running, this launch just exits.
 fn run_or_setup() {
     #[cfg(target_os = "windows")]
     {
+        if tray::instance_running() {
+            return;
+        }
         if !is_installed() {
             let choice = ui::wizard::run();
             if choice.install {
                 wizard_install(choice);
             }
         }
+    }
+    runtime::run();
+}
+
+/// Launched by clicking the desktop / Start Menu icon (the shortcuts pass the
+/// `open` argument). If Cindershift is already running in the tray, bring up its
+/// Settings window; otherwise start it and open Settings once the tray is ready.
+fn open_command() {
+    #[cfg(target_os = "windows")]
+    {
+        if tray::signal_open_settings() {
+            return;
+        }
+        if !is_installed() {
+            let choice = ui::wizard::run();
+            if choice.install {
+                wizard_install(choice);
+            }
+        }
+        runtime::request_settings_on_start();
     }
     runtime::run();
 }
@@ -134,6 +160,7 @@ fn write_shortcut(folder: &str, exe_path: &str) {
          $ws = New-Object -ComObject WScript.Shell; \
          $s = $ws.CreateShortcut($lnk); \
          $s.TargetPath = '{exe}'; \
+         $s.Arguments = 'open'; \
          $s.WorkingDirectory = '{work}'; \
          $s.IconLocation = '{exe},0'; \
          $s.Description = 'Cindershift - daily screen warmth and brightness'; \

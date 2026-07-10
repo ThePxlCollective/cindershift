@@ -6,8 +6,9 @@
 
 #[cfg(target_os = "windows")]
 pub use windows::{
-    current_bright, current_red_mode, current_warmth, request_rebind, request_red_mode,
-    request_suspend_hotkeys, reset, run, runtime_running, set_settings_open,
+    current_bright, current_red_mode, current_warmth, request_quit, request_rebind,
+    request_red_mode, request_settings_on_start, request_suspend_hotkeys, reset, run,
+    runtime_running, set_settings_open,
 };
 
 #[cfg(target_os = "macos")]
@@ -500,6 +501,13 @@ mod windows {
     const WM_APP_SUSPEND: u32 = 0x8000 + 2;
     const WM_APP_REBIND: u32 = 0x8000 + 3;
     const WM_APP_MOUSE_BUTTON: u32 = 0x8000 + 4;
+    const WM_APP_QUIT: u32 = 0x8000 + 5;
+
+    // Set when the user launched Cindershift by clicking its icon (as opposed to
+    // the silent autostart launch), so the run loop opens Settings once the tray
+    // is up.
+    static SHOW_SETTINGS_ON_START: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
 
     const WH_MOUSE_LL: i32 = 14;
     const WM_MBUTTONDOWN: u32 = 0x0207;
@@ -520,6 +528,18 @@ mod windows {
     /// out of the bindings panel).
     pub fn request_rebind() {
         post(WM_APP_REBIND, 0);
+    }
+
+    /// Ask the running app to quit and restore the screen. Posted by the Settings
+    /// window's Quit button. No-op if nothing is running.
+    pub fn request_quit() {
+        post(WM_APP_QUIT, 0);
+    }
+
+    /// Mark that Settings should open as soon as the run loop's tray is ready.
+    /// Called before `run` when the user launched by clicking the icon.
+    pub fn request_settings_on_start() {
+        SHOW_SETTINGS_ON_START.store(true, Ordering::SeqCst);
     }
 
     /// Post a thread message to the run loop, if it is running.
@@ -735,6 +755,12 @@ mod windows {
         // Publish our thread id so the settings window can post us mode changes.
         RUNTIME_TID.store(unsafe { GetCurrentThreadId() }, Ordering::SeqCst);
 
+        // If the user started us by clicking the icon, open Settings now that the
+        // tray exists. The silent autostart launch leaves this flag unset.
+        if SHOW_SETTINGS_ON_START.load(Ordering::SeqCst) {
+            crate::tray::open_settings();
+        }
+
         let mut mode = RedMode::Off;
         let mut message = blank_message();
         // SAFETY: GetMessageW fills our struct and blocks until a message arrives.
@@ -772,6 +798,8 @@ mod windows {
                     CURRENT_MODE.store(mode.index() as u32, Ordering::SeqCst);
                     println!("Red mode: {mode:?}");
                 }
+                // The Settings window's Quit button asked us to shut down.
+                WM_APP_QUIT => break,
                 // The bindings panel is open and wants every combo, so drop ours.
                 WM_APP_SUSPEND => {
                     hotkeys.unregister();
