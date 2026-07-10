@@ -89,17 +89,27 @@ fn open_command() {
 /// Returns true when this binary IS the installed copy.
 #[cfg(target_os = "windows")]
 fn is_installed() -> bool {
-    let Ok(local) = std::env::var("LOCALAPPDATA") else { return false };
-    let install = std::path::Path::new(&local).join("Cindershift").join("cindershift.exe");
-    let Ok(exe) = std::env::current_exe() else { return false };
+    let Ok(local) = std::env::var("LOCALAPPDATA") else {
+        return false;
+    };
+    let install = std::path::Path::new(&local)
+        .join("Cindershift")
+        .join("cindershift.exe");
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
     exe.canonicalize().ok() == install.canonicalize().ok()
 }
 
 /// Perform the install using choices from the wizard.
 #[cfg(target_os = "windows")]
 fn wizard_install(choice: ui::wizard::WizardResult) {
-    let Ok(local) = std::env::var("LOCALAPPDATA") else { return };
-    let Ok(exe) = std::env::current_exe() else { return };
+    let Ok(local) = std::env::var("LOCALAPPDATA") else {
+        return;
+    };
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
 
     let install_dir = std::path::Path::new(&local).join("Cindershift");
     let install_path = install_dir.join("cindershift.exe");
@@ -111,13 +121,9 @@ fn wizard_install(choice: ui::wizard::WizardResult) {
     // to whatever is already installed, or to this running binary, so we still
     // finish autostart and shortcuts instead of silently doing nothing.
     let already_there = exe.canonicalize().ok() == install_path.canonicalize().ok();
-    let target = if already_there || std::fs::copy(&exe, &install_path).is_ok() {
-        install_path
-    } else if install_path.exists() {
-        install_path
-    } else {
-        exe
-    };
+    let use_installed =
+        already_there || std::fs::copy(&exe, &install_path).is_ok() || install_path.exists();
+    let target = if use_installed { install_path } else { exe };
 
     let path_str = target.to_string_lossy().into_owned();
 
@@ -170,7 +176,13 @@ fn write_shortcut(folder: &str, exe_path: &str) {
         work = work_dir,
     );
     let _ = std::process::Command::new("powershell")
-        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script])
+        .args([
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            &script,
+        ])
         .status();
 }
 
@@ -191,7 +203,13 @@ fn pin_to_taskbar(exe_path: &str) {
         exe = exe_path,
     );
     let _ = std::process::Command::new("powershell")
-        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script])
+        .args([
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            &script,
+        ])
         .status();
 }
 
@@ -231,8 +249,7 @@ fn install_command() {
 
     // Skip the copy when this binary IS the installed copy — running `cindershift
     // install` again to refresh shortcuts shouldn't fail because the exe is in use.
-    let already_installed = exe.canonicalize().ok()
-        == install_path.canonicalize().ok();
+    let already_installed = exe.canonicalize().ok() == install_path.canonicalize().ok();
 
     if !already_installed {
         if let Err(e) = std::fs::copy(&exe, &install_path) {

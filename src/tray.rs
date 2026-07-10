@@ -41,8 +41,8 @@ const NOTIFYICON_VERSION_4: u32 = 4;
 // {B3C7A21E-9F4D-4B1A-8E2D-5F6A7C8D9E0F}
 const CINDERSHIFT_GUID: [u8; 16] = [
     0x1E, 0xA2, 0xC7, 0xB3, // Data1 LE
-    0x4D, 0x9F,             // Data2 LE
-    0x1A, 0x4B,             // Data3 LE
+    0x4D, 0x9F, // Data2 LE
+    0x1A, 0x4B, // Data3 LE
     0x8E, 0x2D, 0x5F, 0x6A, 0x7C, 0x8D, 0x9E, 0x0F,
 ];
 
@@ -76,11 +76,11 @@ static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 #[repr(C)]
 struct NotifyIconData {
     cb_size: u32,
-    hwnd: HWND,               // aligned to 8, so 4 bytes implicit pad before this
+    hwnd: HWND, // aligned to 8, so 4 bytes implicit pad before this
     uid: u32,
     u_flags: u32,
     u_callback_message: u32,
-    h_icon: HICON,            // aligned to 8, so 4 bytes implicit pad before this
+    h_icon: HICON, // aligned to 8, so 4 bytes implicit pad before this
     sz_tip: [u16; 128],
     dw_state: u32,
     dw_state_mask: u32,
@@ -88,7 +88,7 @@ struct NotifyIconData {
     u_version: u32,
     sz_info_title: [u16; 64],
     dw_info_flags: u32,
-    guid_item: [u8; 16],      // GUID — 1-byte aligned, no pad needed here
+    guid_item: [u8; 16], // GUID — 1-byte aligned, no pad needed here
     h_balloon_icon: HICON,
 }
 
@@ -399,7 +399,12 @@ unsafe fn show_menu(hwnd: HWND) {
     let hmenu = CreatePopupMenu();
     AppendMenuW(hmenu, MF_STRING, ID_SETTINGS, wide("Settings").as_ptr());
     AppendMenuW(hmenu, MF_SEPARATOR, 0, std::ptr::null());
-    AppendMenuW(hmenu, MF_STRING, ID_TRAY_VISIBILITY, wide("Tray visibility...").as_ptr());
+    AppendMenuW(
+        hmenu,
+        MF_STRING,
+        ID_TRAY_VISIBILITY,
+        wide("Tray visibility...").as_ptr(),
+    );
     AppendMenuW(hmenu, MF_SEPARATOR, 0, std::ptr::null());
     AppendMenuW(hmenu, MF_STRING, ID_QUIT, wide("Quit Cindershift").as_ptr());
 

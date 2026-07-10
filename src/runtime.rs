@@ -287,20 +287,17 @@ mod linux {
         // Drain hotkey queue and dispatch actions every 200ms.
         {
             let d_ref = display.clone();
-            gtk::glib::timeout_add_local(
-                std::time::Duration::from_millis(200),
-                move || {
-                    let actions: Vec<Action> = if let Ok(mut q) = hk_queue.lock() {
-                        q.drain(..).collect()
-                    } else {
-                        vec![]
-                    };
-                    for action in actions {
-                        dispatch_action(action, &d_ref);
-                    }
-                    gtk::glib::ControlFlow::Continue
-                },
-            );
+            gtk::glib::timeout_add_local(std::time::Duration::from_millis(200), move || {
+                let actions: Vec<Action> = if let Ok(mut q) = hk_queue.lock() {
+                    q.drain(..).collect()
+                } else {
+                    vec![]
+                };
+                for action in actions {
+                    dispatch_action(action, &d_ref);
+                }
+                gtk::glib::ControlFlow::Continue
+            });
         }
 
         let _tray = LinuxTray::install();
@@ -370,7 +367,6 @@ mod linux {
     fn libc_signal(signum: i32, handler: usize) {
         unsafe { signal(signum, handler) };
     }
-
 
     // Headless fallback when GTK is not available (e.g. server / Wayland-only).
     fn run_headless() {
@@ -489,8 +485,7 @@ mod windows {
     static MOUSE_HOOK: AtomicUsize = AtomicUsize::new(0);
     // Set while the settings window is open so the 60s cycle tick does not
     // override the live preview the settings window is already driving.
-    static SETTINGS_OPEN: std::sync::atomic::AtomicBool =
-        std::sync::atomic::AtomicBool::new(false);
+    static SETTINGS_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
     // Private messages the settings window posts to the run loop. WM_APP is the
     // base for app-defined messages. SET_MODE carries a RedMode index in WPARAM;
@@ -738,7 +733,14 @@ mod windows {
         // SAFETY: two thread timers — TIMER_CYCLE reloads config every minute,
         // TIMER_RAMP silently re-applies the gamma ramp every 3 s to compensate
         // for GPU driver resets (NVIDIA resets SetDeviceGammaRamp after hotkey fires).
-        unsafe { SetTimer(std::ptr::null_mut(), TIMER_CYCLE, CYCLE_MS, std::ptr::null()) };
+        unsafe {
+            SetTimer(
+                std::ptr::null_mut(),
+                TIMER_CYCLE,
+                CYCLE_MS,
+                std::ptr::null(),
+            )
+        };
         unsafe { SetTimer(std::ptr::null_mut(), TIMER_RAMP, RAMP_MS, std::ptr::null()) };
 
         // Low-level mouse hook to receive side/middle button events for bindings.

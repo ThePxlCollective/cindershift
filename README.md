@@ -34,9 +34,13 @@ Windows is ready to use. The daily warmth and brightness cycle, all three red mo
 
 ## Install (Windows)
 
-Grab `cindershift.exe` from the [latest release](https://github.com/ThePxlCollective/cindershift/releases) and run it. A setup window appears asking where you want shortcuts — taskbar, desktop, Start Menu, and whether to start with Windows. Pick what you want, click Install, and it is running.
+Grab `cindershift.exe` from the [latest release](https://github.com/ThePxlCollective/cindershift/releases) and run it. A setup window appears asking where you want shortcuts — desktop, Start Menu, taskbar, and whether to start with Windows. Pick what you want, click Install, and it is running.
 
-To turn it off for good, press Ctrl+Alt+Q and run `cindershift autostart off` from a terminal.
+After that it lives quietly in the tray and starts with Windows. Clicking the desktop or Start Menu icon opens Settings (it does not launch a second copy); if it was closed, clicking starts it again.
+
+One note on the taskbar: Windows 11 does not let an app pin itself there, so if you want a taskbar button, right-click the desktop shortcut and choose "Pin to taskbar." The desktop and Start Menu shortcuts always work.
+
+To quit, open Settings and click **Quit**, or right-click the tray icon and choose **Quit Cindershift** (Ctrl+Alt+Q also works). Any of these restores your screen. To stop it starting with Windows, run `cindershift autostart off` from a terminal.
 
 ## Keys
 
@@ -44,9 +48,9 @@ To turn it off for good, press Ctrl+Alt+Q and run `cindershift autostart off` fr
 - Ctrl+Alt+Up and Ctrl+Alt+Down make the screen brighter or dimmer
 - Ctrl+Alt+Q quits and puts your screen back to normal
 
-Right-click the tray icon (or double-click it) for Settings. In there you choose Day cycle, where the screen shifts through the day on its own, or Constant, where it holds one warmth and brightness you set. You can also flip on a red mode from the swatches without touching the keyboard.
+Right-click the tray icon (or double-click it) for Settings. In there you choose Day cycle, where the screen shifts through the day on its own, or Constant, where it holds one warmth and brightness you set. You can also flip on a red mode from the swatches without touching the keyboard, and there is a Quit button to close Cindershift entirely.
 
-Right-clicking the tray icon also has a **Tray visibility** option that opens the Windows taskbar settings directly, if you need to adjust where the icon sits.
+Right-clicking the tray icon gives you Settings, a **Tray visibility** option that opens the Windows taskbar settings directly, and **Quit Cindershift**.
 
 ### Rebinding keys and mouse buttons
 

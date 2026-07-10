@@ -292,7 +292,11 @@ mod macos_impl {
                     // Use a raw f64 arg for the length.
                     type MsgSendF64 = unsafe extern "C" fn(Id, Sel, f64) -> Id;
                     let f: MsgSendF64 = std::mem::transmute(objc_msgSend as usize);
-                    f(bar, sel_registerName(b"statusItemWithLength:\0".as_ptr()), -1.0)
+                    f(
+                        bar,
+                        sel_registerName(b"statusItemWithLength:\0".as_ptr()),
+                        -1.0,
+                    )
                 };
                 // [item setTitle: @"🌅"];  — use a plain ASCII title to avoid NSString alloc
                 let nsstring = objc_getClass(b"NSString\0".as_ptr());
@@ -374,11 +378,11 @@ mod macos_impl {
     // Carbon modifier masks.
     const CMD_KEY: u32 = 1 << 8;
     const SHIFT_KEY: u32 = 1 << 9;
-    const OPT_KEY: u32 = 1 << 11;  // Option = Alt
+    const OPT_KEY: u32 = 1 << 11; // Option = Alt
     const CTRL_KEY: u32 = 1 << 12;
 
-    use std::sync::{Arc, Mutex};
     use std::collections::VecDeque;
+    use std::sync::{Arc, Mutex};
 
     pub struct MacHotkeys {
         refs: Vec<(EventHotKeyRef, Action)>,
@@ -417,9 +421,15 @@ mod macos_impl {
                     continue;
                 }
                 let mut mods = 0u32;
-                if combo.ctrl  { mods |= CTRL_KEY; }
-                if combo.alt   { mods |= OPT_KEY; }
-                if combo.shift { mods |= SHIFT_KEY; }
+                if combo.ctrl {
+                    mods |= CTRL_KEY;
+                }
+                if combo.alt {
+                    mods |= OPT_KEY;
+                }
+                if combo.shift {
+                    mods |= SHIFT_KEY;
+                }
 
                 let hot_id = EventHotKeyID {
                     signature: u32::from_be_bytes(*b"Cndr"),
@@ -454,14 +464,15 @@ mod macos_impl {
                 loop {
                     let mut ev: *mut c_void = std::ptr::null_mut();
                     // Wait up to 1 second for a hotkey event.
-                    let status = unsafe {
-                        ReceiveNextEvent(0, std::ptr::null(), 1.0, 1, &mut ev)
-                    };
+                    let status = unsafe { ReceiveNextEvent(0, std::ptr::null(), 1.0, 1, &mut ev) };
                     if status == 0 && !ev.is_null() {
                         let kind = unsafe { GetEventKind(ev) };
                         if kind == 5 {
                             // kEventHotKeyPressed
-                            let mut hot_id = EventHotKeyID { signature: 0, id: 0 };
+                            let mut hot_id = EventHotKeyID {
+                                signature: 0,
+                                id: 0,
+                            };
                             unsafe {
                                 GetEventParameter(
                                     ev,
@@ -735,11 +746,17 @@ mod linux_impl {
         }
         // state (modifier mask) lives at byte offset 28 in XKeyEvent.
         fn key_state(&self) -> u32 {
-            unsafe { *((self.pad.as_ptr() as *const u8).add(28 + 4 * std::mem::size_of::<usize>()) as *const u32) }
+            unsafe {
+                *((self.pad.as_ptr() as *const u8).add(28 + 4 * std::mem::size_of::<usize>())
+                    as *const u32)
+            }
         }
         // keycode lives immediately after state.
         fn key_keycode(&self) -> u32 {
-            unsafe { *((self.pad.as_ptr() as *const u8).add(32 + 4 * std::mem::size_of::<usize>()) as *const u32) }
+            unsafe {
+                *((self.pad.as_ptr() as *const u8).add(32 + 4 * std::mem::size_of::<usize>())
+                    as *const u32)
+            }
         }
     }
 
@@ -755,9 +772,13 @@ mod linux_impl {
         fn XDefaultRootWindow(dpy: XDisplay) -> XWindow;
         fn XKeysymToKeycode(dpy: XDisplay, keysym: u64) -> u8;
         fn XGrabKey(
-            dpy: XDisplay, keycode: i32, modifiers: u32,
-            grab_window: XWindow, owner_events: i32,
-            pointer_mode: i32, keyboard_mode: i32,
+            dpy: XDisplay,
+            keycode: i32,
+            modifiers: u32,
+            grab_window: XWindow,
+            owner_events: i32,
+            pointer_mode: i32,
+            keyboard_mode: i32,
         ) -> i32;
         fn XUngrabKey(dpy: XDisplay, keycode: i32, modifiers: u32, grab_window: XWindow) -> i32;
         fn XSelectInput(dpy: XDisplay, window: XWindow, event_mask: i64) -> i32;
@@ -765,8 +786,8 @@ mod linux_impl {
         fn XFlush(dpy: XDisplay) -> i32;
     }
 
-    use std::sync::{Arc, Mutex};
     use std::collections::VecDeque;
+    use std::sync::{Arc, Mutex};
 
     pub struct LinuxHotkeys {
         // The display used for grabbing (separate from display/linux.rs).
@@ -840,17 +861,26 @@ mod linux_impl {
                     continue;
                 }
                 let mut mods = 0u32;
-                if combo.ctrl { mods |= CONTROL_MASK; }
-                if combo.alt  { mods |= MOD1_MASK; }
-                if combo.shift { mods |= SHIFT_MASK; }
+                if combo.ctrl {
+                    mods |= CONTROL_MASK;
+                }
+                if combo.alt {
+                    mods |= MOD1_MASK;
+                }
+                if combo.shift {
+                    mods |= SHIFT_MASK;
+                }
 
                 // Grab with and without NumLock (Mod2Mask) and CapsLock (LockMask)
                 // so those modifier states don't swallow the hotkey.
                 for extra in [0u32, 2, 16, 2 | 16] {
                     unsafe {
                         XGrabKey(
-                            self.dpy, kc as i32, mods | extra,
-                            self.root, 0,
+                            self.dpy,
+                            kc as i32,
+                            mods | extra,
+                            self.root,
+                            0,
                             1, // GrabModeAsync
                             1, // GrabModeAsync
                         )
@@ -881,8 +911,9 @@ mod linux_impl {
                     let kc = ev.key_keycode() as u8;
                     // Strip NumLock and CapsLock from state before comparing.
                     let state = ev.key_state() & !(2 | 16);
-                    if let Some((_, _, action)) =
-                        grabs.iter().find(|(g_kc, g_mods, _)| *g_kc == kc && *g_mods == state)
+                    if let Some((_, _, action)) = grabs
+                        .iter()
+                        .find(|(g_kc, g_mods, _)| *g_kc == kc && *g_mods == state)
                     {
                         if let Ok(mut q) = queue.lock() {
                             q.push_back(*action);
@@ -899,9 +930,7 @@ mod linux_impl {
             }
             for (kc, mods, _) in self.grabs.drain(..) {
                 for extra in [0u32, 2, 16, 2 | 16] {
-                    unsafe {
-                        XUngrabKey(self.dpy, kc as i32, mods | extra, self.root)
-                    };
+                    unsafe { XUngrabKey(self.dpy, kc as i32, mods | extra, self.root) };
                 }
             }
             unsafe { XFlush(self.dpy) };
@@ -916,26 +945,26 @@ mod linux_impl {
     fn vk_to_keysym(vk: u32) -> u64 {
         match vk {
             0x41..=0x5A => (vk - 0x41 + 0x61) as u64, // A-Z → a-z keysyms
-            0x30..=0x39 => vk as u64,                  // 0-9 digits
+            0x30..=0x39 => vk as u64,                 // 0-9 digits
             0x70..=0x7B => (0xFFBE + vk - 0x70) as u64, // F1-F12
-            0x08 => 0xFF08, // Backspace
-            0x09 => 0xFF09, // Tab
-            0x0D => 0xFF0D, // Return
-            0x1B => 0xFF1B, // Escape
-            0x20 => 0x0020, // Space
-            0x21 => 0xFF55, // Page Up
-            0x22 => 0xFF56, // Page Down
-            0x23 => 0xFF57, // End
-            0x24 => 0xFF50, // Home
-            0x25 => 0xFF51, // Left
-            0x26 => 0xFF52, // Up
-            0x27 => 0xFF53, // Right
-            0x28 => 0xFF54, // Down
-            0x2E => 0xFFFF, // Delete
-            0xBB => 0x3D,   // OEM_PLUS (=)
-            0xBD => 0x2D,   // OEM_MINUS (-)
-            0xBC => 0x2C,   // OEM_COMMA
-            0xBE => 0x2E,   // OEM_PERIOD
+            0x08 => 0xFF08,                           // Backspace
+            0x09 => 0xFF09,                           // Tab
+            0x0D => 0xFF0D,                           // Return
+            0x1B => 0xFF1B,                           // Escape
+            0x20 => 0x0020,                           // Space
+            0x21 => 0xFF55,                           // Page Up
+            0x22 => 0xFF56,                           // Page Down
+            0x23 => 0xFF57,                           // End
+            0x24 => 0xFF50,                           // Home
+            0x25 => 0xFF51,                           // Left
+            0x26 => 0xFF52,                           // Up
+            0x27 => 0xFF53,                           // Right
+            0x28 => 0xFF54,                           // Down
+            0x2E => 0xFFFF,                           // Delete
+            0xBB => 0x3D,                             // OEM_PLUS (=)
+            0xBD => 0x2D,                             // OEM_MINUS (-)
+            0xBC => 0x2C,                             // OEM_COMMA
+            0xBE => 0x2E,                             // OEM_PERIOD
             _ => 0,
         }
     }

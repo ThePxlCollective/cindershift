@@ -42,7 +42,7 @@ const WM_XBUTTONDOWN: u32 = 0x020B;
 const WM_NCLBUTTONDOWN: u32 = 0x00A1;
 const WM_KEYDOWN: u32 = 0x0100;
 const WM_TIMER: u32 = 0x0113;
-const SYNC_TIMER: usize = 1;    // polls the runtime so the card follows the hotkeys
+const SYNC_TIMER: usize = 1; // polls the runtime so the card follows the hotkeys
 const PREVIEW_TIMER: usize = 2; // throttles SetDeviceGammaRamp calls while dragging
 
 // Virtual-key codes used while capturing a binding.
@@ -1345,7 +1345,11 @@ unsafe fn draw_card(dc: Handle, state: &State) {
         TEXT,
         state.f_title,
     );
-    let keys_color = if state.hovered == HIT_GEAR { EMBER } else { TEXT_MUTED };
+    let keys_color = if state.hovered == HIT_GEAR {
+        EMBER
+    } else {
+        TEXT_MUTED
+    };
     text(dc, "Keys", &r_gear(), CENTER, keys_color, state.f_small);
     draw_close(dc, state.hovered == HIT_CLOSE);
 
@@ -1545,7 +1549,11 @@ unsafe fn draw_card(dc: Handle, state: &State) {
         solid_round(dc, &quit, 9, rgb(140, 54, 50));
     }
     outline_round(dc, &quit, 9, SURFACE_HI, 1);
-    let quit_color = if state.hovered == HIT_QUIT { TEXT } else { TEXT_MUTED };
+    let quit_color = if state.hovered == HIT_QUIT {
+        TEXT
+    } else {
+        TEXT_MUTED
+    };
     text(dc, "Quit", &quit, CENTER, quit_color, state.f_label);
 }
 
@@ -1624,7 +1632,6 @@ unsafe fn draw_cross(dc: Handle, rc: &Rect, inset: i32, width: i32, color: u32) 
     SelectObject(dc, old);
     DeleteObject(pen);
 }
-
 
 /// A left chevron that returns from the bindings panel to the main page.
 unsafe fn draw_back(dc: Handle, hover: bool) {
@@ -1750,7 +1757,14 @@ unsafe fn draw_location_page(dc: Handle, state: &State) {
             state.f_small,
         );
     } else if let Some(ref city) = state.location_city {
-        text(dc, city, &rect(24, 158, 416, 176), LEFT, TEXT_MUTED, state.f_small);
+        text(
+            dc,
+            city,
+            &rect(24, 158, 416, 176),
+            LEFT,
+            TEXT_MUTED,
+            state.f_small,
+        );
         if let (Some(lat), Some(lon)) = (state.location_lat, state.location_lon) {
             let coord_str = format!(
                 "{:.4}\u{00B0}{},  {:.4}\u{00B0}{}",
@@ -1759,7 +1773,14 @@ unsafe fn draw_location_page(dc: Handle, state: &State) {
                 lon.abs(),
                 if lon >= 0.0 { "E" } else { "W" },
             );
-            text(dc, &coord_str, &rect(24, 178, 416, 196), LEFT, TEXT_MUTED, state.f_small);
+            text(
+                dc,
+                &coord_str,
+                &rect(24, 178, 416, 196),
+                LEFT,
+                TEXT_MUTED,
+                state.f_small,
+            );
         }
     }
 

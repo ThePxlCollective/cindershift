@@ -67,7 +67,10 @@ const HIT_HEADER: u8 = 20;
 
 #[repr(C)]
 struct Rect {
-    left: i32, top: i32, right: i32, bottom: i32,
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
 }
 
 impl Rect {
@@ -77,7 +80,12 @@ impl Rect {
 }
 
 const fn rect(l: i32, t: i32, r: i32, b: i32) -> Rect {
-    Rect { left: l, top: t, right: r, bottom: b }
+    Rect {
+        left: l,
+        top: t,
+        right: r,
+        bottom: b,
+    }
 }
 
 #[repr(C)]
@@ -91,7 +99,10 @@ struct PaintStruct {
 }
 
 #[repr(C)]
-struct Point { x: i32, y: i32 }
+struct Point {
+    x: i32,
+    y: i32,
+}
 
 #[repr(C)]
 struct WndClassExW {
@@ -126,14 +137,37 @@ struct CreateStructW {
 }
 
 #[repr(C)]
-struct GradientRect { upper_left: u32, lower_right: u32 }
+struct GradientRect {
+    upper_left: u32,
+    lower_right: u32,
+}
 #[repr(C)]
-struct TriVertex { x: i32, y: i32, red: u16, green: u16, blue: u16, alpha: u16 }
+struct TriVertex {
+    x: i32,
+    y: i32,
+    red: u16,
+    green: u16,
+    blue: u16,
+    alpha: u16,
+}
 
 #[link(name = "user32")]
 extern "system" {
     fn RegisterClassExW(cls: *const WndClassExW) -> u16;
-    fn CreateWindowExW(ex: u32, cls: *const u16, name: *const u16, style: u32, x: i32, y: i32, w: i32, h: i32, parent: HWND, menu: Handle, inst: HINSTANCE, param: *mut c_void) -> HWND;
+    fn CreateWindowExW(
+        ex: u32,
+        cls: *const u16,
+        name: *const u16,
+        style: u32,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        parent: HWND,
+        menu: Handle,
+        inst: HINSTANCE,
+        param: *mut c_void,
+    ) -> HWND;
     fn DestroyWindow(hwnd: HWND) -> i32;
     fn DefWindowProcW(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT;
     fn PostQuitMessage(code: i32);
@@ -152,7 +186,15 @@ extern "system" {
     fn SetCapture(hwnd: HWND) -> HWND;
     fn ReleaseCapture() -> i32;
     fn GetSystemMetrics(idx: i32) -> i32;
-    fn SetWindowPos(hwnd: HWND, hwnd_after: HWND, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
+    fn SetWindowPos(
+        hwnd: HWND,
+        hwnd_after: HWND,
+        x: i32,
+        y: i32,
+        cx: i32,
+        cy: i32,
+        flags: u32,
+    ) -> i32;
     fn SetWindowRgn(hwnd: HWND, hrgn: Handle, redraw: i32) -> i32;
     fn ShowWindow(hwnd: HWND, cmd: i32) -> i32;
     fn SetForegroundWindow(hwnd: HWND) -> i32;
@@ -169,10 +211,35 @@ extern "system" {
     fn SelectObject(hdc: Handle, obj: Handle) -> Handle;
     fn DeleteDC(hdc: Handle) -> i32;
     fn DeleteObject(obj: Handle) -> i32;
-    fn BitBlt(dst: Handle, dx: i32, dy: i32, w: i32, h: i32, src: Handle, sx: i32, sy: i32, rop: u32) -> i32;
+    fn BitBlt(
+        dst: Handle,
+        dx: i32,
+        dy: i32,
+        w: i32,
+        h: i32,
+        src: Handle,
+        sx: i32,
+        sy: i32,
+        rop: u32,
+    ) -> i32;
     fn SetBkMode(hdc: Handle, mode: i32) -> i32;
     fn SetTextColor(hdc: Handle, color: u32) -> u32;
-    fn CreateFontW(h: i32, w: i32, esc: i32, orient: i32, weight: i32, italic: u32, under: u32, strike: u32, charset: u32, out: u32, clip: u32, qual: u32, pitch: u32, face: *const u16) -> Handle;
+    fn CreateFontW(
+        h: i32,
+        w: i32,
+        esc: i32,
+        orient: i32,
+        weight: i32,
+        italic: u32,
+        under: u32,
+        strike: u32,
+        charset: u32,
+        out: u32,
+        clip: u32,
+        qual: u32,
+        pitch: u32,
+        face: *const u16,
+    ) -> Handle;
     fn DrawTextW(hdc: Handle, text: *const u16, len: i32, rc: *mut Rect, fmt: u32) -> i32;
     fn CreateSolidBrush(color: u32) -> Handle;
     fn FillRect(hdc: Handle, rc: *const Rect, brush: Handle) -> i32;
@@ -184,7 +251,14 @@ extern "system" {
 }
 #[link(name = "msimg32")]
 extern "system" {
-    fn GradientFill(hdc: Handle, vtx: *const TriVertex, nvtx: u32, mesh: *const c_void, nmesh: u32, mode: u32) -> i32;
+    fn GradientFill(
+        hdc: Handle,
+        vtx: *const TriVertex,
+        nvtx: u32,
+        mesh: *const c_void,
+        nmesh: u32,
+        mode: u32,
+    ) -> i32;
 }
 #[link(name = "gdi32")]
 extern "system" {
@@ -272,7 +346,10 @@ unsafe fn run_inner() -> WizardResult {
         class_name.as_ptr(),
         wide("Cindershift Setup").as_ptr(),
         WS_POPUP,
-        x, y, W, H,
+        x,
+        y,
+        W,
+        H,
         std::ptr::null_mut(),
         std::ptr::null_mut(),
         inst,
@@ -282,8 +359,15 @@ unsafe fn run_inner() -> WizardResult {
     // Rounded corners.
     let rgn = CreateRoundRectRgn(0, 0, W + 1, H + 1, 20, 20);
     SetWindowRgn(hwnd, rgn, 1);
-    SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, 0, 0,
-        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+    SetWindowPos(
+        hwnd,
+        std::ptr::null_mut(),
+        0,
+        0,
+        0,
+        0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
+    );
 
     ShowWindow(hwnd, 5); // SW_SHOW
     SetForegroundWindow(hwnd);
@@ -310,7 +394,7 @@ unsafe fn run_inner() -> WizardResult {
 
 std::thread_local! {
     static WIZARD_RESULT: std::cell::RefCell<Option<WizardResult>> =
-        std::cell::RefCell::new(None);
+        const { std::cell::RefCell::new(None) };
 }
 
 unsafe extern "system" fn wizard_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -336,10 +420,7 @@ unsafe extern "system" fn wizard_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
             ReleaseCapture();
             0
         }
-        WM_NCHITTEST => {
-            let r = DefWindowProcW(hwnd, msg, wp, lp);
-            r
-        }
+        WM_NCHITTEST => DefWindowProcW(hwnd, msg, wp, lp),
         WM_DESTROY => {
             let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut State;
             if !ptr.is_null() {
@@ -365,7 +446,22 @@ unsafe extern "system" fn wizard_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
 
 unsafe fn on_create(hwnd: HWND) {
     let mkfont = |h: i32, w: i32| {
-        CreateFontW(h, 0, 0, 0, w, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, wide("Segoe UI").as_ptr())
+        CreateFontW(
+            h,
+            0,
+            0,
+            0,
+            w,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET,
+            0,
+            0,
+            CLEARTYPE_QUALITY,
+            0,
+            wide("Segoe UI").as_ptr(),
+        )
     };
     let state = Box::new(State {
         taskbar: true,
@@ -376,7 +472,7 @@ unsafe fn on_create(hwnd: HWND) {
         result: None,
         f_title: mkfont(-26, 600),
         f_label: mkfont(-16, 500),
-        f_body:  mkfont(-15, 400),
+        f_body: mkfont(-15, 400),
         f_small: mkfont(-13, 400),
     });
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(state) as isize);
@@ -385,7 +481,9 @@ unsafe fn on_create(hwnd: HWND) {
 unsafe fn on_mouse_move(hwnd: HWND, lp: LPARAM) {
     let (x, y) = lparam_xy(lp);
     let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut State;
-    if ptr.is_null() { return; }
+    if ptr.is_null() {
+        return;
+    }
     let state = &mut *ptr;
     let h = hit_test(x, y);
     if h != state.hovered {
@@ -397,14 +495,28 @@ unsafe fn on_mouse_move(hwnd: HWND, lp: LPARAM) {
 unsafe fn on_click(hwnd: HWND, lp: LPARAM) {
     let (x, y) = lparam_xy(lp);
     let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut State;
-    if ptr.is_null() { return; }
+    if ptr.is_null() {
+        return;
+    }
     let state = &mut *ptr;
 
     match hit_test(x, y) {
-        HIT_CHECK_TASKBAR  => { state.taskbar    = !state.taskbar;    InvalidateRect(hwnd, std::ptr::null::<Rect>(), 0); }
-        HIT_CHECK_DESKTOP  => { state.desktop    = !state.desktop;    InvalidateRect(hwnd, std::ptr::null::<Rect>(), 0); }
-        HIT_CHECK_STARTMENU => { state.start_menu = !state.start_menu; InvalidateRect(hwnd, std::ptr::null::<Rect>(), 0); }
-        HIT_CHECK_AUTOSTART => { state.autostart  = !state.autostart;  InvalidateRect(hwnd, std::ptr::null::<Rect>(), 0); }
+        HIT_CHECK_TASKBAR => {
+            state.taskbar = !state.taskbar;
+            InvalidateRect(hwnd, std::ptr::null::<Rect>(), 0);
+        }
+        HIT_CHECK_DESKTOP => {
+            state.desktop = !state.desktop;
+            InvalidateRect(hwnd, std::ptr::null::<Rect>(), 0);
+        }
+        HIT_CHECK_STARTMENU => {
+            state.start_menu = !state.start_menu;
+            InvalidateRect(hwnd, std::ptr::null::<Rect>(), 0);
+        }
+        HIT_CHECK_AUTOSTART => {
+            state.autostart = !state.autostart;
+            InvalidateRect(hwnd, std::ptr::null::<Rect>(), 0);
+        }
         HIT_INSTALL => {
             state.result = Some(WizardResult {
                 taskbar: state.taskbar,
@@ -417,7 +529,10 @@ unsafe fn on_click(hwnd: HWND, lp: LPARAM) {
         }
         HIT_SKIP => {
             state.result = Some(WizardResult {
-                taskbar: false, desktop: false, start_menu: false, autostart: false,
+                taskbar: false,
+                desktop: false,
+                start_menu: false,
+                autostart: false,
                 install: false,
             });
             DestroyWindow(hwnd);
@@ -432,22 +547,42 @@ unsafe fn on_click(hwnd: HWND, lp: LPARAM) {
 
 // ── Layout ───────────────────────────────────────────────────────────────────
 
-fn r_header() -> Rect { rect(0, 0, W, 104) }
+fn r_header() -> Rect {
+    rect(0, 0, W, 104)
+}
 fn r_check(i: i32) -> Rect {
     let top = 120 + i * 58;
     rect(32, top, W - 32, top + 50)
 }
-fn r_install() -> Rect { rect(32, H - 62, 200, H - 22) }
-fn r_skip()    -> Rect { rect(212, H - 62, W - 32, H - 22) }
+fn r_install() -> Rect {
+    rect(32, H - 62, 200, H - 22)
+}
+fn r_skip() -> Rect {
+    rect(212, H - 62, W - 32, H - 22)
+}
 
 fn hit_test(x: i32, y: i32) -> u8 {
-    if r_check(0).contains(x, y) { return HIT_CHECK_TASKBAR; }
-    if r_check(1).contains(x, y) { return HIT_CHECK_DESKTOP; }
-    if r_check(2).contains(x, y) { return HIT_CHECK_STARTMENU; }
-    if r_check(3).contains(x, y) { return HIT_CHECK_AUTOSTART; }
-    if r_install().contains(x, y) { return HIT_INSTALL; }
-    if r_skip().contains(x, y)   { return HIT_SKIP; }
-    if r_header().contains(x, y) { return HIT_HEADER; }
+    if r_check(0).contains(x, y) {
+        return HIT_CHECK_TASKBAR;
+    }
+    if r_check(1).contains(x, y) {
+        return HIT_CHECK_DESKTOP;
+    }
+    if r_check(2).contains(x, y) {
+        return HIT_CHECK_STARTMENU;
+    }
+    if r_check(3).contains(x, y) {
+        return HIT_CHECK_AUTOSTART;
+    }
+    if r_install().contains(x, y) {
+        return HIT_INSTALL;
+    }
+    if r_skip().contains(x, y) {
+        return HIT_SKIP;
+    }
+    if r_header().contains(x, y) {
+        return HIT_HEADER;
+    }
     HIT_NONE
 }
 
@@ -463,11 +598,35 @@ unsafe fn on_paint(hwnd: HWND) {
 
     // Background gradient.
     let vtx = [
-        TriVertex { x: 0, y: 0,  red: 0x0E00, green: 0x0C00, blue: 0x1600, alpha: 0 },
-        TriVertex { x: W, y: H,  red: 0x2C00, green: 0x1C00, blue: 0x0E00, alpha: 0 },
+        TriVertex {
+            x: 0,
+            y: 0,
+            red: 0x0E00,
+            green: 0x0C00,
+            blue: 0x1600,
+            alpha: 0,
+        },
+        TriVertex {
+            x: W,
+            y: H,
+            red: 0x2C00,
+            green: 0x1C00,
+            blue: 0x0E00,
+            alpha: 0,
+        },
     ];
-    let mesh = GradientRect { upper_left: 0, lower_right: 1 };
-    GradientFill(dc, vtx.as_ptr(), 2, &mesh as *const GradientRect as *const c_void, 1, GRADIENT_FILL_RECT_V);
+    let mesh = GradientRect {
+        upper_left: 0,
+        lower_right: 1,
+    };
+    GradientFill(
+        dc,
+        vtx.as_ptr(),
+        2,
+        &mesh as *const GradientRect as *const c_void,
+        1,
+        GRADIENT_FILL_RECT_V,
+    );
 
     SetBkMode(dc, TRANSPARENT);
 
@@ -483,8 +642,22 @@ unsafe fn on_paint(hwnd: HWND) {
     let state = &*ptr;
 
     // Title.
-    draw_text(dc, "Cindershift", &rect(32, 26, W - 32, 62), DT_LEFT | DT_SINGLELINE, TEXT, state.f_title);
-    draw_text(dc, "Choose where to put it. You can change this later.", &rect(32, 66, W - 32, 90), DT_LEFT | DT_SINGLELINE, TEXT_MUTED, state.f_small);
+    draw_text(
+        dc,
+        "Cindershift",
+        &rect(32, 26, W - 32, 62),
+        DT_LEFT | DT_SINGLELINE,
+        TEXT,
+        state.f_title,
+    );
+    draw_text(
+        dc,
+        "Choose where to put it. You can change this later.",
+        &rect(32, 66, W - 32, 90),
+        DT_LEFT | DT_SINGLELINE,
+        TEXT_MUTED,
+        state.f_small,
+    );
 
     // Divider under header.
     {
@@ -498,10 +671,26 @@ unsafe fn on_paint(hwnd: HWND) {
 
     // Checkbox rows.
     let checks: &[(&str, &str, bool)] = &[
-        ("Pin to taskbar",  "Accessible from the Windows taskbar",          state.taskbar),
-        ("Desktop shortcut","Quick-launch from your desktop",                state.desktop),
-        ("Start Menu",      "Find it in the Windows Start Menu",             state.start_menu),
-        ("Start with Windows","Launch automatically when you log in",        state.autostart),
+        (
+            "Pin to taskbar",
+            "Accessible from the Windows taskbar",
+            state.taskbar,
+        ),
+        (
+            "Desktop shortcut",
+            "Quick-launch from your desktop",
+            state.desktop,
+        ),
+        (
+            "Start Menu",
+            "Find it in the Windows Start Menu",
+            state.start_menu,
+        ),
+        (
+            "Start with Windows",
+            "Launch automatically when you log in",
+            state.autostart,
+        ),
     ];
 
     for (i, &(label, sub, checked)) in checks.iter().enumerate() {
@@ -534,17 +723,31 @@ unsafe fn on_paint(hwnd: HWND) {
         if checked {
             let pen = CreatePen(0, 2, EMBER);
             let old = SelectObject(dc, pen);
-            MoveToEx(dc, cx - 5, cy,     std::ptr::null_mut());
-            LineTo(dc,   cx - 1, cy + 4);
-            LineTo(dc,   cx + 6, cy - 5);
+            MoveToEx(dc, cx - 5, cy, std::ptr::null_mut());
+            LineTo(dc, cx - 1, cy + 4);
+            LineTo(dc, cx + 6, cy - 5);
             SelectObject(dc, old);
             DeleteObject(pen);
         }
         // Label text (top line) and subtitle (bottom line) in separate,
         // non-overlapping boxes, each vertically centred within its own box.
         let text_left = r.left + 40;
-        draw_text(dc, label, &rect(text_left, r.top + 4, r.right, r.top + 26), DT_LEFT | DT_VCENTER | DT_SINGLELINE, TEXT, state.f_label);
-        draw_text(dc, sub, &rect(text_left, r.top + 27, r.right, r.top + 48), DT_LEFT | DT_VCENTER | DT_SINGLELINE, TEXT_MUTED, state.f_small);
+        draw_text(
+            dc,
+            label,
+            &rect(text_left, r.top + 4, r.right, r.top + 26),
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+            TEXT,
+            state.f_label,
+        );
+        draw_text(
+            dc,
+            sub,
+            &rect(text_left, r.top + 27, r.right, r.top + 48),
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+            TEXT_MUTED,
+            state.f_small,
+        );
     }
 
     // Install button.
@@ -557,9 +760,18 @@ unsafe fn on_paint(hwnd: HWND) {
         let old_br = SelectObject(dc, br);
         let old_pen = SelectObject(dc, pen);
         RoundRect(dc, r.left, r.top, r.right, r.bottom, 12, 12);
-        SelectObject(dc, old_pen); SelectObject(dc, old_br);
-        DeleteObject(br); DeleteObject(pen);
-        draw_text(dc, "Install", &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE, INK, state.f_label);
+        SelectObject(dc, old_pen);
+        SelectObject(dc, old_br);
+        DeleteObject(br);
+        DeleteObject(pen);
+        draw_text(
+            dc,
+            "Install",
+            &r,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+            INK,
+            state.f_label,
+        );
     }
 
     // Skip link.
@@ -567,7 +779,14 @@ unsafe fn on_paint(hwnd: HWND) {
         let r = r_skip();
         let hovered = state.hovered == HIT_SKIP;
         let color = if hovered { TEXT } else { TEXT_MUTED };
-        draw_text(dc, "Run without installing", &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE, color, state.f_small);
+        draw_text(
+            dc,
+            "Run without installing",
+            &r,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+            color,
+            state.f_small,
+        );
     }
 
     BitBlt(real_dc, 0, 0, W, H, dc, 0, 0, 0x00CC0020);
@@ -581,12 +800,21 @@ unsafe fn draw_text(dc: Handle, text: &str, r: &Rect, fmt: u32, color: u32, font
     let w: Vec<u16> = text.encode_utf16().collect();
     SetTextColor(dc, color);
     let old = SelectObject(dc, font);
-    DrawTextW(dc, w.as_ptr(), w.len() as i32, r as *const Rect as *mut Rect, fmt);
+    DrawTextW(
+        dc,
+        w.as_ptr(),
+        w.len() as i32,
+        r as *const Rect as *mut Rect,
+        fmt,
+    );
     SelectObject(dc, old);
 }
 
 fn lparam_xy(lp: LPARAM) -> (i32, i32) {
-    ((lp & 0xFFFF) as i16 as i32, ((lp >> 16) & 0xFFFF) as i16 as i32)
+    (
+        (lp & 0xFFFF) as i16 as i32,
+        ((lp >> 16) & 0xFFFF) as i16 as i32,
+    )
 }
 
 fn wide(s: &str) -> Vec<u16> {
