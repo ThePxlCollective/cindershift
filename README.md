@@ -11,7 +11,7 @@ It stays out of your way. Small, quiet, and you can bind everything to whatever 
 - Shifts warmth and brightness automatically through the day on a built-in schedule (location-aware scheduling is on the way)
 - A true red light mode you trigger whenever you need it, not a red tint layered over the screen
 - Brightness you can drop lower than your monitor normally allows, which also helps with the flicker some screens get at low brightness
-- Bind any action to any key combo you want
+- Bind any action to any key combo or mouse side button you want
 - Lives in the tray and stays quiet until you want it
 
 ## About the red light mode
@@ -30,7 +30,7 @@ Cindershift dims in software instead of leaning on your monitor's own brightness
 
 ## Where it's at
 
-Windows is ready to use. The daily warmth and brightness cycle, all three red modes, the red cursor, the tray icon, and the settings window are working. macOS and Linux are still stubs I'm building out, so for now this is Windows only. Downloads show up on the releases page.
+Windows is ready to use. The daily warmth and brightness cycle, all three red modes, the red cursor, the tray icon, and the settings window are working. macOS and Linux are still being built out, so for now this is Windows only. Downloads show up on the releases page.
 
 ## Install (Windows)
 
@@ -38,11 +38,22 @@ Grab `cindershift.exe` from the [latest release](https://github.com/ThePxlCollec
 
     cindershift install
 
-That copies it somewhere stable and turns on launch at login. From then on it just lives in the tray. To start it right away without logging out and back in:
+That copies it somewhere stable, turns on launch at login, and creates shortcuts on your Desktop and in the Start Menu so you can find it easily.
+
+To start it right away without logging out:
 
     cindershift
 
-To turn it off for good, quit it from the tray (or Ctrl+Alt+Q) and run `cindershift autostart off`.
+To turn it off for good, press Ctrl+Alt+Q and run `cindershift autostart off`.
+
+### Pinning the tray icon (Windows 11)
+
+After installing, Cindershift shows up in the system tray. On Windows 11 it may land in the hidden icon overflow (the `^` arrow at the right end of the taskbar). To keep it visible permanently:
+
+1. Right-click the Cindershift icon in the tray and choose **Tray visibility**. This opens the Windows taskbar settings page directly.
+2. Under **Other system tray icons**, toggle Cindershift on.
+
+That's it. The icon will stay visible from then on, including after reboots.
 
 ## Keys
 
@@ -51,6 +62,10 @@ To turn it off for good, quit it from the tray (or Ctrl+Alt+Q) and run `cindersh
 - Ctrl+Alt+Q quits and puts your screen back to normal
 
 Right-click the tray icon (or double-click it) for Settings. In there you choose Day cycle, where the screen shifts through the day on its own, or Constant, where it holds one warmth and brightness you set. You can also flip on a red mode from the swatches without touching the keyboard.
+
+### Rebinding keys and mouse buttons
+
+Click the **Keys** label in the top-right of the settings window to open the bindings panel. Click any action row, then press the key combo you want. You can also press a mouse side button (X1, X2, or middle click) while a row is selected to bind a mouse button instead of a key. Press Escape to cancel a change, or click the X to clear a binding entirely.
 
 ## Build from source
 

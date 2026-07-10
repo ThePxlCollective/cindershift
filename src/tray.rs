@@ -1,8 +1,8 @@
 //! System tray icon with a right-click menu.
 //!
 //! Cindershift lives in the notification area while it runs. Right-clicking pops
-//! a small menu to open the settings curve editor or quit. Double-clicking the
-//! icon opens settings too. Dropping the Tray removes the icon cleanly.
+//! a small menu with Settings and Tray visibility. Double-clicking the icon
+//! opens settings. Dropping the Tray removes the icon cleanly.
 
 #![allow(clippy::upper_case_acronyms)]
 
@@ -30,11 +30,14 @@ const WM_CONTEXTMENU: u32 = 0x007B;
 const NIF_MESSAGE: u32 = 0x00000001;
 const NIF_ICON: u32 = 0x00000002;
 const NIF_TIP: u32 = 0x00000004;
+const NIF_INFO: u32 = 0x00000010;
 const NIF_GUID: u32 = 0x00000020;
 const NIM_ADD: u32 = 0x00000000;
+const NIM_MODIFY: u32 = 0x00000001;
 const NIM_DELETE: u32 = 0x00000002;
 const NIM_SETVERSION: u32 = 0x00000004;
 const NOTIFYICON_VERSION_4: u32 = 4;
+const NIIF_INFO: u32 = 0x00000001;
 
 // A stable GUID so Windows remembers the icon's tray position after the user
 // drags it once. Do not change this — a new GUID = the position is forgotten.
@@ -58,9 +61,12 @@ const TPM_RIGHTALIGN: u32 = 0x0008;
 
 const ID_SETTINGS: usize = 1001;
 const ID_QUIT: usize = 1002;
+const ID_TRAY_VISIBILITY: usize = 1003;
 const TRAY_UID: u32 = 1;
 
 static SETTINGS_OPEN: AtomicBool = AtomicBool::new(false);
+// Show the "how to pin" balloon tip only once per process lifetime.
+static BALLOON_SHOWN: AtomicBool = AtomicBool::new(false);
 
 // The icon handle and host window are stashed so the WndProc can re-add the
 // notification-area icon when Explorer broadcasts TaskbarCreated (at login the
@@ -170,6 +176,14 @@ extern "system" {
 #[link(name = "shell32")]
 extern "system" {
     fn Shell_NotifyIconW(msg: u32, data: *mut NotifyIconData) -> i32;
+    fn ShellExecuteW(
+        hwnd: HWND,
+        op: *const u16,
+        file: *const u16,
+        params: *const u16,
+        dir: *const u16,
+        show: i32,
+    ) -> isize;
 }
 
 /// The tray icon. Dropping it removes the icon from the notification area.
@@ -271,7 +285,41 @@ unsafe fn add_icon(hwnd: HWND) -> bool {
     ver.u_version = NOTIFYICON_VERSION_4;
     Shell_NotifyIconW(NIM_SETVERSION, &mut ver);
 
+    // On the very first startup show a balloon tip explaining how to pin the icon.
+    // Windows 11 22H2+ removed tray-icon dragging; the only way to make the icon
+    // permanently visible is Settings > Personalization > Taskbar > Other system
+    // tray icons, or right-clicking this icon and choosing "Tray visibility".
+    if !BALLOON_SHOWN.swap(true, Ordering::SeqCst) {
+        let mut b: NotifyIconData = mem::zeroed();
+        b.cb_size = mem::size_of::<NotifyIconData>() as u32;
+        b.hwnd = hwnd;
+        b.uid = TRAY_UID;
+        b.u_flags = NIF_INFO | NIF_GUID;
+        b.guid_item = CINDERSHIFT_GUID;
+        b.dw_info_flags = NIIF_INFO;
+        encode_utf16(
+            "Cindershift",
+            &mut b.sz_info_title,
+        );
+        encode_utf16(
+            "Running in the system tray. Right-click the icon and choose \
+             \"Tray visibility\" to pin it permanently.",
+            &mut b.sz_info,
+        );
+        Shell_NotifyIconW(NIM_MODIFY, &mut b);
+    }
+
     true
+}
+
+fn encode_utf16(s: &str, buf: &mut [u16]) {
+    let max = buf.len() - 1;
+    for (i, c) in s.encode_utf16().enumerate() {
+        if i >= max {
+            break;
+        }
+        buf[i] = c;
+    }
 }
 
 impl Drop for Tray {
@@ -312,6 +360,16 @@ unsafe extern "system" fn tray_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
         WM_COMMAND => {
             match wp & 0xFFFF {
                 ID_SETTINGS => open_settings(),
+                ID_TRAY_VISIBILITY => {
+                    ShellExecuteW(
+                        std::ptr::null_mut(),
+                        wide("open").as_ptr(),
+                        wide("ms-settings:taskbar").as_ptr(),
+                        std::ptr::null(),
+                        std::ptr::null(),
+                        1,
+                    );
+                }
                 ID_QUIT => PostQuitMessage(0),
                 _ => {}
             }
@@ -355,6 +413,8 @@ fn open_settings() {
 unsafe fn show_menu(hwnd: HWND) {
     let hmenu = CreatePopupMenu();
     AppendMenuW(hmenu, MF_STRING, ID_SETTINGS, wide("Settings").as_ptr());
+    AppendMenuW(hmenu, MF_SEPARATOR, 0, std::ptr::null());
+    AppendMenuW(hmenu, MF_STRING, ID_TRAY_VISIBILITY, wide("Tray visibility...").as_ptr());
 
     let mut pos = Pos { x: 0, y: 0 };
     GetCursorPos(&mut pos);
