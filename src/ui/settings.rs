@@ -80,6 +80,7 @@ const DT_CENTER: u32 = 0x0001;
 const DT_RIGHT: u32 = 0x0002;
 const DT_VCENTER: u32 = 0x0004;
 const DT_SINGLELINE: u32 = 0x0020;
+const DT_WORDBREAK: u32 = 0x0010;
 const LEFT: u32 = DT_LEFT | DT_VCENTER | DT_SINGLELINE;
 const RIGHT: u32 = DT_RIGHT | DT_VCENTER | DT_SINGLELINE;
 const CENTER: u32 = DT_CENTER | DT_VCENTER | DT_SINGLELINE;
@@ -144,6 +145,10 @@ const HIT_BRIGHT: u8 = 6;
 const HIT_SAVE: u8 = 7;
 const HIT_CANCEL: u8 = 8;
 const HIT_QUIT: u8 = 10;
+const HIT_TUT: u8 = 11; // "Tutorial" button in the header
+const HIT_TUT_NEXT: u8 = 12;
+const HIT_TUT_BACK: u8 = 13;
+const HIT_TUT_SKIP: u8 = 14;
 const HIT_GEAR: u8 = 9;
 const HIT_BACK: u8 = 20;
 const HIT_SWATCH0: u8 = 30; // + index (0..3)
@@ -161,6 +166,36 @@ const BIND_ROW_H: i32 = 54;
 const PAGE_MAIN: u8 = 0;
 const PAGE_BINDINGS: u8 = 1;
 const PAGE_LOCATION: u8 = 2;
+const PAGE_TUTORIAL: u8 = 3;
+
+/// The first-run tutorial, shown one card at a time. Kept short and plain: a
+/// title and a couple of sentences each, matching the campfire look of the rest.
+const TUTORIAL_SLIDES: [(&str, &str); 6] = [
+    (
+        "Welcome to Cindershift",
+        "Cindershift warms and dims your screen through the day, and gives you a true red light at night to ease eye strain and protect your sleep. Here is a quick tour.",
+    ),
+    (
+        "Day cycle or Constant",
+        "Day cycle shifts warmth and brightness on its own as the day goes on. Constant holds one warmth and brightness that you choose. Switch between them with the toggle at the top.",
+    ),
+    (
+        "Warmth and brightness",
+        "The two sliders set how warm and how bright the screen is. Brightness can go dimmer than your monitor normally allows, which helps with strain late at night.",
+    ),
+    (
+        "Red light modes",
+        "The swatches turn on a true red light mode: monochrome, pure red, or amber. Cycle them anytime with Ctrl+Alt+R. Try each and keep whichever is easiest on your eyes.",
+    ),
+    (
+        "It lives in the tray",
+        "Cindershift runs quietly in the system tray and starts with Windows. Click its icon whenever you want to open these settings. It only changes your screen while it is running.",
+    ),
+    (
+        "Your screen is safe",
+        "Whenever you quit, using the Quit button here, the tray menu, or Ctrl+Alt+Q, your screen returns exactly to how it was before. Nothing is left behind.",
+    ),
+];
 
 struct State {
     day_cycle: bool,
@@ -169,7 +204,9 @@ struct State {
     active_mode: usize,
     drag: u8, // HIT_WARMTH / HIT_BRIGHT while dragging, else HIT_NONE
     hovered: u8,
-    page: u8,                 // PAGE_MAIN, PAGE_BINDINGS, or PAGE_LOCATION
+    page: u8,                 // PAGE_MAIN, PAGE_BINDINGS, PAGE_LOCATION, or PAGE_TUTORIAL
+    tutorial_step: usize,     // which tutorial slide is showing
+    tutorial_can_skip: bool,  // true on replay (Skip/close allowed), false on first run
     bindings: Bindings,       // working copy, saved as it changes
     capturing: Option<usize>, // index into Action::all() waiting for a key press
     last_bright: i32,         // last brightness seen from the runtime (to spot hotkey changes)
@@ -612,7 +649,15 @@ unsafe fn on_create(hwnd: HWND, lp: LPARAM) -> LRESULT {
         active_mode: crate::runtime::current_red_mode(),
         drag: HIT_NONE,
         hovered: HIT_NONE,
-        page: PAGE_MAIN,
+        // On a fresh install the tutorial has not been seen, so open straight onto
+        // it with no way to skip. Once seen, open normally on the main page.
+        page: if config.tutorial_seen {
+            PAGE_MAIN
+        } else {
+            PAGE_TUTORIAL
+        },
+        tutorial_step: 0,
+        tutorial_can_skip: config.tutorial_seen,
         bindings: config.bindings,
         capturing: None,
         last_bright: crate::runtime::current_bright(),
@@ -706,6 +751,20 @@ fn r_cancel() -> Rect {
 fn r_quit() -> Rect {
     rect(24, 418, 128, 450)
 }
+// "Tutorial" button in the header, sitting just left of the "Keys" button.
+fn r_tutorial() -> Rect {
+    rect(W - 208, 12, W - 112, 42)
+}
+// Tutorial page navigation.
+fn r_tut_back() -> Rect {
+    rect(32, 418, 132, 450)
+}
+fn r_tut_next() -> Rect {
+    rect(W - 148, 418, W - 32, 450)
+}
+fn r_tut_skip() -> Rect {
+    rect(166, 420, 274, 448)
+}
 fn r_loc_row() -> Rect {
     rect(24, 362, 416, 386)
 }
@@ -734,12 +793,15 @@ fn r_bind_clear(i: i32) -> Rect {
     rect(392, top + 8, 416, top + 32)
 }
 
-fn hit_test(x: i32, y: i32, day_cycle: bool) -> u8 {
+fn hit_test(x: i32, y: i32) -> u8 {
     if r_close().contains(x, y) {
         return HIT_CLOSE;
     }
     if r_gear().contains(x, y) {
         return HIT_GEAR;
+    }
+    if r_tutorial().contains(x, y) {
+        return HIT_TUT;
     }
     for i in 0..4 {
         if r_swatch(i).contains(x, y) {
@@ -764,10 +826,13 @@ fn hit_test(x: i32, y: i32, day_cycle: bool) -> u8 {
     if r_quit().contains(x, y) {
         return HIT_QUIT;
     }
-    if !day_cycle && r_warmth_row().contains(x, y) {
+    // The slider rows are hit-testable in both modes. In Day cycle they are
+    // visually locked, but clicking one switches to Constant so the slider comes
+    // alive instead of feeling dead (handled in on_click).
+    if r_warmth_row().contains(x, y) {
         return HIT_WARMTH;
     }
-    if !day_cycle && r_bright_row().contains(x, y) {
+    if r_bright_row().contains(x, y) {
         return HIT_BRIGHT;
     }
     if r_header().contains(x, y) {
@@ -788,6 +853,23 @@ fn hit_test_location(x: i32, y: i32) -> u8 {
     }
     if r_loc_clear_btn().contains(x, y) {
         return HIT_CLEAR_LOC;
+    }
+    HIT_NONE
+}
+
+fn hit_test_tutorial(x: i32, y: i32, step: usize, can_skip: bool) -> u8 {
+    // Close and Skip are only offered on a replay, never on the forced first run.
+    if can_skip && r_close().contains(x, y) {
+        return HIT_CLOSE;
+    }
+    if can_skip && r_tut_skip().contains(x, y) {
+        return HIT_TUT_SKIP;
+    }
+    if step > 0 && r_tut_back().contains(x, y) {
+        return HIT_TUT_BACK;
+    }
+    if r_tut_next().contains(x, y) {
+        return HIT_TUT_NEXT;
     }
     HIT_NONE
 }
@@ -837,10 +919,21 @@ unsafe fn on_lbutton_down(hwnd: HWND, lp: LPARAM) {
         on_location_click(hwnd, state, x, y);
         return;
     }
+    if state.page == PAGE_TUTORIAL {
+        on_tutorial_click(hwnd, state, x, y);
+        return;
+    }
 
-    match hit_test(x, y, state.day_cycle) {
+    match hit_test(x, y) {
         HIT_CLOSE => {
             DestroyWindow(hwnd);
+        }
+        HIT_TUT => {
+            // Replay the tutorial. Skip/close are allowed this time.
+            state.page = PAGE_TUTORIAL;
+            state.tutorial_step = 0;
+            state.tutorial_can_skip = true;
+            repaint(hwnd);
         }
         HIT_GEAR => {
             // Open the bindings panel and drop the global hotkeys so every combo
@@ -872,6 +965,8 @@ unsafe fn on_lbutton_down(hwnd: HWND, lp: LPARAM) {
             }
         }
         HIT_WARMTH => {
+            // Touching a slider in Day cycle switches to Constant so it comes alive.
+            state.day_cycle = false;
             state.drag = HIT_WARMTH;
             SetCapture(hwnd);
             state.warmth = value_from_x(x, WARMTH_MIN, WARMTH_MAX);
@@ -880,6 +975,7 @@ unsafe fn on_lbutton_down(hwnd: HWND, lp: LPARAM) {
             repaint(hwnd);
         }
         HIT_BRIGHT => {
+            state.day_cycle = false;
             state.drag = HIT_BRIGHT;
             SetCapture(hwnd);
             state.bright = value_from_x(x, BRIGHT_MIN, BRIGHT_MAX);
@@ -910,6 +1006,49 @@ unsafe fn on_lbutton_down(hwnd: HWND, lp: LPARAM) {
             navigate_to_location(hwnd, state);
         }
         _ => {}
+    }
+}
+
+/// A click while the first-run tutorial is showing.
+unsafe fn on_tutorial_click(hwnd: HWND, state: &mut State, x: i32, y: i32) {
+    match hit_test_tutorial(x, y, state.tutorial_step, state.tutorial_can_skip) {
+        HIT_TUT_BACK => {
+            if state.tutorial_step > 0 {
+                state.tutorial_step -= 1;
+                repaint(hwnd);
+            }
+        }
+        HIT_TUT_NEXT => {
+            if state.tutorial_step + 1 < TUTORIAL_SLIDES.len() {
+                state.tutorial_step += 1;
+                repaint(hwnd);
+            } else {
+                // Finished the last slide: remember it and drop into normal Settings.
+                finish_tutorial(state);
+                state.page = PAGE_MAIN;
+                repaint(hwnd);
+            }
+        }
+        // Skip and close are only reachable on a replay, never on first run.
+        HIT_TUT_SKIP => {
+            state.page = PAGE_MAIN;
+            repaint(hwnd);
+        }
+        HIT_CLOSE => {
+            DestroyWindow(hwnd);
+        }
+        _ => {}
+    }
+}
+
+/// Record that the tutorial has been completed so it never auto-plays again. Saved
+/// on its own so it sticks whether or not the user later saves other settings.
+fn finish_tutorial(state: &mut State) {
+    state.tutorial_can_skip = true;
+    let mut config = Config::load();
+    if !config.tutorial_seen {
+        config.tutorial_seen = true;
+        config.save();
     }
 }
 
@@ -1185,7 +1324,8 @@ unsafe fn on_mouse_move(hwnd: HWND, lp: LPARAM) {
         let h = match state.page {
             PAGE_BINDINGS => hit_test_bindings(x, y),
             PAGE_LOCATION => hit_test_location(x, y),
-            _ => hit_test(x, y, state.day_cycle),
+            PAGE_TUTORIAL => hit_test_tutorial(x, y, state.tutorial_step, state.tutorial_can_skip),
+            _ => hit_test(x, y),
         };
         if h != state.hovered {
             state.hovered = h;
@@ -1336,6 +1476,10 @@ unsafe fn draw_card(dc: Handle, state: &State) {
         draw_location_page(dc, state);
         return;
     }
+    if state.page == PAGE_TUTORIAL {
+        draw_tutorial_page(dc, state);
+        return;
+    }
     // Header: wordmark, gear, and close ✕.
     text(
         dc,
@@ -1344,6 +1488,19 @@ unsafe fn draw_card(dc: Handle, state: &State) {
         LEFT,
         TEXT,
         state.f_title,
+    );
+    let tut_color = if state.hovered == HIT_TUT {
+        EMBER
+    } else {
+        TEXT_MUTED
+    };
+    text(
+        dc,
+        "Tutorial",
+        &r_tutorial(),
+        CENTER,
+        tut_color,
+        state.f_small,
     );
     let keys_color = if state.hovered == HIT_GEAR {
         EMBER
@@ -1372,7 +1529,7 @@ unsafe fn draw_card(dc: Handle, state: &State) {
             );
             hint_day_loc.as_str()
         } else {
-            "Day cycle follows the built-in curve. The sliders are locked."
+            "Day cycle follows the built-in curve. Tap a slider to switch to Constant."
         }
     } else {
         "Constant holds this warmth and brightness all day."
@@ -1608,6 +1765,82 @@ unsafe fn draw_slider(dc: Handle, cy: i32, value: i32, min: i32, max: i32, locke
         (EMBER_HI, EMBER)
     };
     fill_circle(dc, kx, cy, 10, knob, ring, 2);
+}
+
+unsafe fn draw_tutorial_page(dc: Handle, state: &State) {
+    let step = state.tutorial_step.min(TUTORIAL_SLIDES.len() - 1);
+    let (title, body) = TUTORIAL_SLIDES[step];
+    let last = step + 1 == TUTORIAL_SLIDES.len();
+
+    // The close ✕ is only offered on a replay, never on the forced first run.
+    if state.tutorial_can_skip {
+        draw_close(dc, state.hovered == HIT_CLOSE);
+    }
+
+    // Slide title and body.
+    text(
+        dc,
+        title,
+        &rect(32, 84, W - 32, 128),
+        CENTER,
+        TEXT,
+        state.f_title,
+    );
+    text(
+        dc,
+        body,
+        &rect(40, 150, W - 40, 344),
+        DT_LEFT | DT_WORDBREAK,
+        TEXT,
+        state.f_label,
+    );
+
+    // Progress dots, one per slide, the current one lit.
+    let n = TUTORIAL_SLIDES.len() as i32;
+    let spacing = 20;
+    let start_x = W / 2 - (n - 1) * spacing / 2;
+    let dot_y = 380;
+    for i in 0..n {
+        let cx = start_x + i * spacing;
+        let color = if i as usize == step {
+            EMBER
+        } else {
+            SURFACE_HI
+        };
+        solid_round(dc, &rect(cx - 3, dot_y - 3, cx + 3, dot_y + 3), 3, color);
+    }
+
+    // Back (hidden on the first slide).
+    if step > 0 {
+        let back = r_tut_back();
+        if state.hovered == HIT_TUT_BACK {
+            solid_round(dc, &back, 9, SURFACE);
+        }
+        outline_round(dc, &back, 9, SURFACE_HI, 1);
+        text(dc, "Back", &back, CENTER, TEXT, state.f_label);
+    }
+
+    // Next / Got it (amber).
+    let next = r_tut_next();
+    let fill = if state.hovered == HIT_TUT_NEXT {
+        EMBER_HI
+    } else {
+        EMBER
+    };
+    solid_round(dc, &next, 9, fill);
+    let label = if last { "Got it" } else { "Next \u{25b8}" };
+    text(dc, label, &next, CENTER, INK, state.f_value);
+
+    // Skip link (replay only).
+    if state.tutorial_can_skip {
+        let skip = r_tut_skip();
+        let color = if state.hovered == HIT_TUT_SKIP {
+            TEXT
+        } else {
+            TEXT_MUTED
+        };
+        text(dc, "Skip tour", &skip, CENTER, color, state.f_small);
+    }
 }
 
 unsafe fn draw_close(dc: Handle, hover: bool) {
