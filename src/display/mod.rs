@@ -29,6 +29,9 @@ pub trait Display {
     /// it. Never call this after adjusting the screen, or the "original" it saves
     /// would already be Cindershift's own tint.
     fn capture_baseline(&mut self) {}
+    /// Put the screen back exactly to the captured baseline right now and clear any
+    /// red mode, for the "Restore original screen" action. Default: no-op.
+    fn restore_original(&mut self) {}
 }
 
 /// Hand back the display driver for whatever operating system we are on, ready
@@ -65,6 +68,9 @@ pub fn reset() {
     cursor::restore();
     let mut display = windows::WindowsDisplay::new();
     display.set_red_mode(RedMode::Off);
+    // Force a neutral gamma ramp so `reset` reliably clears any tint, even one
+    // left behind by a different process.
+    windows::force_identity_ramp();
 }
 
 #[cfg(not(target_os = "windows"))]

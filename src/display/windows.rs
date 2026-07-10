@@ -16,6 +16,13 @@ use crate::redmode::RedMode;
 use crate::schedule::ScreenTarget;
 use std::ffi::c_void;
 use std::mem;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Whether Cindershift has actually changed the screen's gamma since startup (via
+/// the runtime or the settings live preview). We only put the original ramps back
+/// on exit or on "Restore original screen" when this is set, so we never disturb
+/// the screen — or another color tool — if we never touched it.
+static SCREEN_MODIFIED: AtomicBool = AtomicBool::new(false);
 
 /// The red modes are applied at full strength; how dim the screen ends up is set
 /// by the one screen brightness (the settings slider and the up/down hotkeys),
@@ -192,6 +199,7 @@ impl Display for WindowsDisplay {
             ramp[512 + level] = scale(base, blue * brightness);
         }
         apply_ramp_to_all(&ramp);
+        SCREEN_MODIFIED.store(true, Ordering::SeqCst);
     }
 
     fn set_red_mode(&mut self, mode: RedMode) {
@@ -204,10 +212,30 @@ impl Display for WindowsDisplay {
         };
         self.apply_effect(&effect);
         self.follow_with_cursor(mode);
+        if mode != RedMode::Off {
+            SCREEN_MODIFIED.store(true, Ordering::SeqCst);
+        }
     }
 
     fn capture_baseline(&mut self) {
         self.original_ramps = capture_ramps();
+    }
+
+    fn restore_original(&mut self) {
+        // Clearing our own red-mode transform and cursor is always safe. Only put
+        // the gamma back if we actually changed it, so we never undo another color
+        // tool when Cindershift had not touched the screen.
+        if self.ready {
+            self.apply_effect(&identity());
+        }
+        if self.cursor_red {
+            super::cursor::restore();
+            self.cursor_red = false;
+        }
+        if SCREEN_MODIFIED.load(Ordering::SeqCst) {
+            restore_ramps(&self.original_ramps);
+            SCREEN_MODIFIED.store(false, Ordering::SeqCst);
+        }
     }
 }
 
@@ -224,6 +252,7 @@ pub fn apply_target_to_screen(target: &ScreenTarget) {
         ramp[512 + level] = scale(base, blue * brightness);
     }
     apply_ramp_to_all(&ramp);
+    SCREEN_MODIFIED.store(true, Ordering::SeqCst);
 }
 
 impl Drop for WindowsDisplay {
@@ -240,10 +269,12 @@ impl Drop for WindowsDisplay {
                 unsafe { stop() };
             }
         }
-        // Restore each display's gamma to exactly what it was when we started. If
-        // we never captured a baseline (or a display is new since then), fall back
-        // to a plain neutral ramp so the screen is never left tinted.
-        restore_ramps(&self.original_ramps);
+        // Only put the gamma back if we actually changed it. If Cindershift never
+        // touched the screen (the user never engaged it), leave it completely
+        // alone so we do not disturb the screen or another color tool on the way out.
+        if SCREEN_MODIFIED.load(Ordering::SeqCst) {
+            restore_ramps(&self.original_ramps);
+        }
         if !self.library.is_null() {
             // SAFETY: releasing the library we loaded in `new`.
             unsafe { FreeLibrary(self.library) };
@@ -367,6 +398,13 @@ fn apply_ramp_to_all(ramp: &[u16; RAMP]) {
             }
         }
     }
+}
+
+/// Force every display's gamma to a plain neutral ramp. Used by the `reset`
+/// command as a guaranteed "make my screen normal again" action, regardless of
+/// whether this process is the one that changed it.
+pub fn force_identity_ramp() {
+    apply_ramp_to_all(&identity_ramp());
 }
 
 /// A plain, neutral gamma ramp: every channel rises in a straight line, which is
