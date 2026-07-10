@@ -377,6 +377,8 @@ unsafe fn show_menu(hwnd: HWND) {
     AppendMenuW(hmenu, MF_STRING, ID_SETTINGS, wide("Settings").as_ptr());
     AppendMenuW(hmenu, MF_SEPARATOR, 0, std::ptr::null());
     AppendMenuW(hmenu, MF_STRING, ID_TRAY_VISIBILITY, wide("Tray visibility...").as_ptr());
+    AppendMenuW(hmenu, MF_SEPARATOR, 0, std::ptr::null());
+    AppendMenuW(hmenu, MF_STRING, ID_QUIT, wide("Quit Cindershift").as_ptr());
 
     let mut pos = Pos { x: 0, y: 0 };
     GetCursorPos(&mut pos);
