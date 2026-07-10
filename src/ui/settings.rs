@@ -632,11 +632,16 @@ unsafe fn on_create(hwnd: HWND, lp: LPARAM) -> LRESULT {
     // Poll the runtime a few times a second so the card follows the hotkeys.
     SetTimer(hwnd, SYNC_TIMER, 150, std::ptr::null());
 
+    // Pause the runtime's 60-second cycle tick so it cannot race the live preview.
+    if crate::runtime::runtime_running() {
+        crate::runtime::set_settings_open(true);
+    }
     push_preview(hwnd);
     0
 }
 
 unsafe fn on_destroy(hwnd: HWND) -> LRESULT {
+    crate::runtime::set_settings_open(false);
     KillTimer(hwnd, SYNC_TIMER);
     let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut State;
     if !ptr.is_null() {

@@ -7,7 +7,7 @@
 #[cfg(target_os = "windows")]
 pub use windows::{
     current_bright, current_red_mode, current_warmth, request_rebind, request_red_mode,
-    request_suspend_hotkeys, reset, run, runtime_running,
+    request_suspend_hotkeys, reset, run, runtime_running, set_settings_open,
 };
 
 #[cfg(target_os = "macos")]
@@ -58,6 +58,10 @@ pub fn request_suspend_hotkeys() {}
 /// Re-read config and re-register hotkeys. No-op off Windows.
 #[cfg(not(target_os = "windows"))]
 pub fn request_rebind() {}
+
+/// Pause / resume the cycle tick while settings is open. No-op off Windows.
+#[cfg(not(target_os = "windows"))]
+pub fn set_settings_open(_open: bool) {}
 
 // ---------------------------------------------------------------------------
 // macOS runtime — implemented, not smoke-tested
@@ -409,6 +413,10 @@ mod windows {
     static PREV_CYCLE_WARMTH: AtomicU32 = AtomicU32::new(0);
     // Handle for the low-level mouse hook, stored as usize (HHOOK is a pointer).
     static MOUSE_HOOK: AtomicUsize = AtomicUsize::new(0);
+    // Set while the settings window is open so the 60s cycle tick does not
+    // override the live preview the settings window is already driving.
+    static SETTINGS_OPEN: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
 
     // Private messages the settings window posts to the run loop. WM_APP is the
     // base for app-defined messages. SET_MODE carries a RedMode index in WPARAM;
@@ -469,6 +477,12 @@ mod windows {
     /// its published values are meaningful).
     pub fn runtime_running() -> bool {
         RUNTIME_TID.load(Ordering::SeqCst) != 0
+    }
+
+    /// Called by the settings window to pause / resume the 60-second cycle tick
+    /// so it cannot race against the live preview while settings is open.
+    pub fn set_settings_open(open: bool) {
+        SETTINGS_OPEN.store(open, Ordering::SeqCst);
     }
 
     // Quit is a fixed built-in hotkey (Ctrl+Alt+Q), not rebindable.
@@ -681,11 +695,14 @@ mod windows {
                 WM_APP_SUSPEND => {
                     hotkeys.unregister();
                 }
-                // Rebind: re-read the config and re-register from it.
+                // Rebind: re-read the config, re-register hotkeys, and immediately
+                // apply the current cycle so the screen matches what was just saved
+                // (without waiting up to 60 s for the next scheduled tick).
                 WM_APP_REBIND => {
                     hotkeys.unregister();
                     config = Config::load();
                     hotkeys.register(&config.bindings);
+                    apply_cycle(&mut display, &config, bright_trim, warm_trim);
                 }
                 WM_APP_MOUSE_BUTTON => {
                     if let Some(btn) = MouseButton::from_code(message.w_param as u32) {
@@ -709,7 +726,12 @@ mod windows {
                 }
                 WM_TIMER => {
                     config = Config::load();
-                    apply_cycle(&mut display, &config, bright_trim, warm_trim);
+                    // Skip while settings is open: the settings window drives the
+                    // screen directly via push_preview. Applying the day curve here
+                    // would clobber the preview and corrupt the slider positions.
+                    if !SETTINGS_OPEN.load(Ordering::SeqCst) {
+                        apply_cycle(&mut display, &config, bright_trim, warm_trim);
+                    }
                 }
                 _ => {}
             }
