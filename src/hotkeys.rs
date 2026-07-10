@@ -67,14 +67,12 @@ pub struct KeyCombo {
 }
 
 impl KeyCombo {
-    /// The modifier flags `RegisterHotKey` wants (MOD_ALT/CONTROL/SHIFT), plus
-    /// MOD_NOREPEAT so a held combo fires once rather than spamming.
+    /// The modifier flags `RegisterHotKey` wants (MOD_ALT/CONTROL/SHIFT).
     pub fn register_modifiers(self) -> u32 {
         const MOD_ALT: u32 = 0x0001;
         const MOD_CONTROL: u32 = 0x0002;
         const MOD_SHIFT: u32 = 0x0004;
-        const MOD_NOREPEAT: u32 = 0x4000;
-        let mut m = MOD_NOREPEAT;
+        let mut m = 0;
         if self.alt {
             m |= MOD_ALT;
         }

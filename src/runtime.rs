@@ -579,6 +579,11 @@ mod windows {
 
     /// How often the daily warmth and brightness are refreshed, in milliseconds.
     const CYCLE_MS: u32 = 60_000;
+    /// Timer IDs for the two timers in the run loop.
+    const TIMER_CYCLE: usize = 1;
+    const TIMER_RAMP: usize = 2;
+    /// How often the gamma ramp is silently re-applied to fight GPU driver resets.
+    const RAMP_MS: u32 = 3_000;
 
     #[repr(C)]
     struct Point {
@@ -710,8 +715,11 @@ mod windows {
 
         // Set the screen for right now, then keep it current on a one minute timer.
         apply_cycle(&mut display, &config, bright_trim, warm_trim);
-        // SAFETY: a thread timer that posts WM_TIMER onto this queue every minute.
-        let timer = unsafe { SetTimer(std::ptr::null_mut(), 0, CYCLE_MS, std::ptr::null()) };
+        // SAFETY: two thread timers — TIMER_CYCLE reloads config every minute,
+        // TIMER_RAMP silently re-applies the gamma ramp every 3 s to compensate
+        // for GPU driver resets (NVIDIA resets SetDeviceGammaRamp after hotkey fires).
+        unsafe { SetTimer(std::ptr::null_mut(), TIMER_CYCLE, CYCLE_MS, std::ptr::null()) };
+        unsafe { SetTimer(std::ptr::null_mut(), TIMER_RAMP, RAMP_MS, std::ptr::null()) };
 
         // Low-level mouse hook to receive side/middle button events for bindings.
         let hook =
@@ -798,11 +806,16 @@ mod windows {
                     }
                 }
                 WM_TIMER => {
-                    config = Config::load();
-                    // Skip while settings is open: the settings window drives the
-                    // screen directly via push_preview. Applying the day curve here
-                    // would clobber the preview and corrupt the slider positions.
-                    if !SETTINGS_OPEN.load(Ordering::SeqCst) {
+                    // Skip both timers while settings is open: the settings window
+                    // drives the screen via push_preview; we would clobber it.
+                    if SETTINGS_OPEN.load(Ordering::SeqCst) {
+                        // nothing
+                    } else if message.w_param == TIMER_CYCLE {
+                        // Full cycle: reload config so schedule changes land.
+                        config = Config::load();
+                        apply_cycle(&mut display, &config, bright_trim, warm_trim);
+                    } else if message.w_param == TIMER_RAMP {
+                        // Quick refresh: just re-push the ramp without reloading.
                         apply_cycle(&mut display, &config, bright_trim, warm_trim);
                     }
                 }
@@ -813,9 +826,10 @@ mod windows {
         // We are leaving the loop; forget our thread id so nothing posts to it.
         RUNTIME_TID.store(0, Ordering::SeqCst);
 
-        // SAFETY: stop the timer, release hotkeys, and remove the mouse hook.
+        // SAFETY: stop the timers, release hotkeys, and remove the mouse hook.
         unsafe {
-            KillTimer(std::ptr::null_mut(), timer);
+            KillTimer(std::ptr::null_mut(), TIMER_CYCLE);
+            KillTimer(std::ptr::null_mut(), TIMER_RAMP);
             UnregisterHotKey(std::ptr::null_mut(), ID_QUIT);
             let hk = MOUSE_HOOK.swap(0, Ordering::SeqCst) as Handle;
             if !hk.is_null() {
