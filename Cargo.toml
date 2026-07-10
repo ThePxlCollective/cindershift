@@ -19,6 +19,10 @@ ureq = { version = "2", features = ["native-tls"] }
 # GTK3 for settings window and tray icon on Linux.
 gtk = { version = "0.18", package = "gtk" }
 
+[target.'cfg(windows)'.build-dependencies]
+# Embeds the application icon resource into the Windows executable.
+winresource = "0.1"
+
 [profile.release]
 opt-level = "z"
 lto = true

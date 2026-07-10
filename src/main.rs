@@ -78,10 +78,22 @@ fn wizard_install(choice: ui::wizard::WizardResult) {
     let install_dir = std::path::Path::new(&local).join("Cindershift");
     let install_path = install_dir.join("cindershift.exe");
 
-    if std::fs::create_dir_all(&install_dir).is_err() { return; }
-    if std::fs::copy(&exe, &install_path).is_err() { return; }
+    let _ = std::fs::create_dir_all(&install_dir);
 
-    let path_str = install_path.to_string_lossy().into_owned();
+    // Copy this binary into the install location. If the destination is locked
+    // (an older copy is already running from there), the copy fails — fall back
+    // to whatever is already installed, or to this running binary, so we still
+    // finish autostart and shortcuts instead of silently doing nothing.
+    let already_there = exe.canonicalize().ok() == install_path.canonicalize().ok();
+    let target = if already_there || std::fs::copy(&exe, &install_path).is_ok() {
+        install_path
+    } else if install_path.exists() {
+        install_path
+    } else {
+        exe
+    };
+
+    let path_str = target.to_string_lossy().into_owned();
 
     if choice.autostart {
         active_autostart().enable_path(&path_str);
@@ -95,38 +107,63 @@ fn create_wizard_shortcuts(exe_path: &str, choice: &ui::wizard::WizardResult) {
     let appdata = std::env::var("APPDATA").unwrap_or_default();
     let userprofile = std::env::var("USERPROFILE").unwrap_or_default();
 
-    let mut targets: Vec<String> = Vec::new();
-
-    if choice.taskbar {
-        targets.push(format!(
-            r"{}\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\Cindershift.lnk",
-            appdata
-        ));
-    }
     if choice.desktop {
-        targets.push(format!(r"{}\Desktop\Cindershift.lnk", userprofile));
+        write_shortcut(&format!(r"{userprofile}\Desktop\Cindershift.lnk"), exe_path);
     }
     if choice.start_menu {
-        targets.push(format!(
-            r"{}\Microsoft\Windows\Start Menu\Programs\Cindershift.lnk",
-            appdata
-        ));
-    }
-
-    for lnk in &targets {
-        let script = format!(
-            "$ws = New-Object -ComObject WScript.Shell; \
-             $s = $ws.CreateShortcut('{lnk}'); \
-             $s.TargetPath = '{exe_path}'; \
-             $s.Description = 'Cindershift - daily screen warmth and brightness'; \
-             $s.Save()",
-            lnk = lnk,
-            exe_path = exe_path
+        write_shortcut(
+            &format!(r"{appdata}\Microsoft\Windows\Start Menu\Programs\Cindershift.lnk"),
+            exe_path,
         );
-        let _ = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script])
-            .status();
     }
+    if choice.taskbar {
+        pin_to_taskbar(exe_path);
+    }
+}
+
+/// Create a single .lnk pointing at the exe, using the exe's own embedded icon.
+#[cfg(target_os = "windows")]
+fn write_shortcut(lnk_path: &str, exe_path: &str) {
+    let work_dir = std::path::Path::new(exe_path)
+        .parent()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let script = format!(
+        "$ws = New-Object -ComObject WScript.Shell; \
+         $s = $ws.CreateShortcut('{lnk}'); \
+         $s.TargetPath = '{exe}'; \
+         $s.WorkingDirectory = '{work}'; \
+         $s.IconLocation = '{exe},0'; \
+         $s.Description = 'Cindershift - daily screen warmth and brightness'; \
+         $s.Save()",
+        lnk = lnk_path,
+        exe = exe_path,
+        work = work_dir,
+    );
+    let _ = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script])
+        .status();
+}
+
+/// Best-effort taskbar pin. Windows 11 blocks programmatic taskbar pinning for
+/// third-party apps, so this tries the shell's own "Pin to taskbar" verb and
+/// quietly does nothing if the OS has removed it. The desktop and Start Menu
+/// shortcuts (with the real icon) are the reliable route; a user can pin from
+/// there with one right-click.
+#[cfg(target_os = "windows")]
+fn pin_to_taskbar(exe_path: &str) {
+    let script = format!(
+        "$exe = '{exe}'; \
+         $shell = New-Object -ComObject Shell.Application; \
+         $folder = $shell.Namespace((Split-Path $exe)); \
+         $item = $folder.ParseName((Split-Path $exe -Leaf)); \
+         $verb = $item.Verbs() | Where-Object {{ ($_.Name -replace '&','') -match 'taskbar' }} | Select-Object -First 1; \
+         if ($verb) {{ $verb.DoIt() }}",
+        exe = exe_path,
+    );
+    let _ = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script])
+        .status();
 }
 
 fn settings_command() {
@@ -191,8 +228,8 @@ fn install_command() {
     create_shortcuts(&path_str);
 }
 
-/// Create a desktop shortcut and a Start Menu shortcut using PowerShell's
-/// WScript.Shell COM object, so the user can pin or launch without the tray.
+/// Create a desktop and Start Menu shortcut (with the app's icon) and attempt a
+/// taskbar pin, so the user can launch without going through the tray.
 #[cfg(target_os = "windows")]
 fn create_shortcuts(exe_path: &str) {
     let appdata = match std::env::var("APPDATA") {
@@ -204,33 +241,17 @@ fn create_shortcuts(exe_path: &str) {
         Err(_) => return,
     };
 
-    let desktop = format!(r"{}\Desktop\Cindershift.lnk", userprofile);
-    let start_menu = format!(
-        r"{}\Microsoft\Windows\Start Menu\Programs\Cindershift.lnk",
-        appdata
+    write_shortcut(&format!(r"{userprofile}\Desktop\Cindershift.lnk"), exe_path);
+    write_shortcut(
+        &format!(r"{appdata}\Microsoft\Windows\Start Menu\Programs\Cindershift.lnk"),
+        exe_path,
     );
-    let taskbar = format!(
-        r"{}\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\Cindershift.lnk",
-        appdata
-    );
-
-    for lnk in &[desktop, start_menu, taskbar] {
-        let script = format!(
-            "$ws = New-Object -ComObject WScript.Shell; \
-             $s = $ws.CreateShortcut('{lnk}'); \
-             $s.TargetPath = '{exe_path}'; \
-             $s.Description = 'Cindershift - daily screen warmth and brightness'; \
-             $s.Save()",
-            lnk = lnk,
-            exe_path = exe_path
-        );
-        let _ = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script])
-            .status();
-    }
+    pin_to_taskbar(exe_path);
 
     println!();
-    println!("Shortcuts created: Desktop, Start Menu, and taskbar.");
+    println!("Shortcuts created: Desktop and Start Menu.");
+    println!("Taskbar: Windows 11 blocks auto-pinning, so right-click the desktop");
+    println!("shortcut and choose 'Pin to taskbar' if you want it there.");
 }
 
 fn autostart_command(action: Option<&str>) {
