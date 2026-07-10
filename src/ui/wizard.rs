@@ -30,7 +30,7 @@ const WM_NCLBUTTONDOWN: u32 = 0x00A1;
 const WM_NCHITTEST: u32 = 0x0084;
 
 const WS_POPUP: u32 = 0x8000_0000;
-const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
+const WS_EX_APPWINDOW: u32 = 0x0004_0000;
 const CS_DROPSHADOW: u32 = 0x0002_0000;
 const HTCAPTION: usize = 2;
 const DEFAULT_CHARSET: u32 = 1;
@@ -156,6 +156,7 @@ extern "system" {
     fn SetWindowRgn(hwnd: HWND, hrgn: Handle, redraw: i32) -> i32;
     fn ShowWindow(hwnd: HWND, cmd: i32) -> i32;
     fn SetForegroundWindow(hwnd: HWND) -> i32;
+    fn LoadCursorW(inst: HINSTANCE, name: *const u16) -> Handle;
 }
 #[link(name = "kernel32")]
 extern "system" {
@@ -191,6 +192,7 @@ extern "system" {
 }
 
 const GWLP_USERDATA: i32 = -21;
+const IDC_ARROW: usize = 32512;
 const TRANSPARENT: i32 = 1;
 const DT_CENTER: u32 = 0x00000001;
 const DT_LEFT: u32 = 0x00000000;
@@ -252,7 +254,7 @@ unsafe fn run_inner() -> WizardResult {
         cb_wnd_extra: 0,
         h_instance: inst,
         h_icon: std::ptr::null_mut(),
-        h_cursor: std::ptr::null_mut(),
+        h_cursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW as *const u16),
         hbr_background: std::ptr::null_mut(),
         lpsz_menu_name: std::ptr::null(),
         lpsz_class_name: class_name.as_ptr(),
@@ -266,9 +268,9 @@ unsafe fn run_inner() -> WizardResult {
     let y = (cy - H) / 2;
 
     let hwnd = CreateWindowExW(
-        WS_EX_TOOLWINDOW,
+        WS_EX_APPWINDOW,
         class_name.as_ptr(),
-        std::ptr::null(),
+        wide("Cindershift Setup").as_ptr(),
         WS_POPUP,
         x, y, W, H,
         std::ptr::null_mut(),
