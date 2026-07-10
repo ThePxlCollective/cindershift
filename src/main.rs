@@ -104,39 +104,41 @@ fn wizard_install(choice: ui::wizard::WizardResult) {
 
 #[cfg(target_os = "windows")]
 fn create_wizard_shortcuts(exe_path: &str, choice: &ui::wizard::WizardResult) {
-    let appdata = std::env::var("APPDATA").unwrap_or_default();
-    let userprofile = std::env::var("USERPROFILE").unwrap_or_default();
-
     if choice.desktop {
-        write_shortcut(&format!(r"{userprofile}\Desktop\Cindershift.lnk"), exe_path);
+        write_shortcut("Desktop", exe_path);
     }
     if choice.start_menu {
-        write_shortcut(
-            &format!(r"{appdata}\Microsoft\Windows\Start Menu\Programs\Cindershift.lnk"),
-            exe_path,
-        );
+        write_shortcut("Programs", exe_path);
     }
     if choice.taskbar {
         pin_to_taskbar(exe_path);
     }
 }
 
-/// Create a single .lnk pointing at the exe, using the exe's own embedded icon.
+/// Create a Cindershift.lnk in a known folder, pointing at the exe and using the
+/// exe's embedded icon. The folder is resolved through .NET's SpecialFolder so it
+/// follows OneDrive Desktop redirection — building the path from %USERPROFILE%
+/// lands the shortcut in the wrong (hidden) folder on OneDrive-backed machines.
+/// `folder` is a System.Environment.SpecialFolder name, e.g. "Desktop" or
+/// "Programs" (Start Menu > Programs).
 #[cfg(target_os = "windows")]
-fn write_shortcut(lnk_path: &str, exe_path: &str) {
+fn write_shortcut(folder: &str, exe_path: &str) {
     let work_dir = std::path::Path::new(exe_path)
         .parent()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_default();
     let script = format!(
-        "$ws = New-Object -ComObject WScript.Shell; \
-         $s = $ws.CreateShortcut('{lnk}'); \
+        "$dir = [Environment]::GetFolderPath('{folder}'); \
+         if (-not (Test-Path $dir)) {{ New-Item -ItemType Directory -Path $dir -Force | Out-Null }}; \
+         $lnk = Join-Path $dir 'Cindershift.lnk'; \
+         $ws = New-Object -ComObject WScript.Shell; \
+         $s = $ws.CreateShortcut($lnk); \
          $s.TargetPath = '{exe}'; \
          $s.WorkingDirectory = '{work}'; \
          $s.IconLocation = '{exe},0'; \
          $s.Description = 'Cindershift - daily screen warmth and brightness'; \
          $s.Save()",
-        lnk = lnk_path,
+        folder = folder,
         exe = exe_path,
         work = work_dir,
     );
@@ -232,20 +234,8 @@ fn install_command() {
 /// taskbar pin, so the user can launch without going through the tray.
 #[cfg(target_os = "windows")]
 fn create_shortcuts(exe_path: &str) {
-    let appdata = match std::env::var("APPDATA") {
-        Ok(p) => p,
-        Err(_) => return,
-    };
-    let userprofile = match std::env::var("USERPROFILE") {
-        Ok(p) => p,
-        Err(_) => return,
-    };
-
-    write_shortcut(&format!(r"{userprofile}\Desktop\Cindershift.lnk"), exe_path);
-    write_shortcut(
-        &format!(r"{appdata}\Microsoft\Windows\Start Menu\Programs\Cindershift.lnk"),
-        exe_path,
-    );
+    write_shortcut("Desktop", exe_path);
+    write_shortcut("Programs", exe_path);
     pin_to_taskbar(exe_path);
 
     println!();
