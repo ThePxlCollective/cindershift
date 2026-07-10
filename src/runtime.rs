@@ -209,13 +209,18 @@ mod macos {
 mod linux {
     use crate::config::Config;
     use crate::display;
+    use crate::hotkeys::Action;
+    use crate::platform::{HotkeyAdapter, LinuxHotkeys, LinuxTray};
     use crate::schedule::{location_curves, target_at, Curve};
     use crate::sun;
     use std::cell::RefCell;
     use std::rc::Rc;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
     static QUIT: AtomicBool = AtomicBool::new(false);
+    // Trim offsets applied on top of the day curve: brightness ±%, warmth ±K.
+    static BRIGHT_TRIM: AtomicI32 = AtomicI32::new(0);
+    static WARM_TRIM: AtomicI32 = AtomicI32::new(0);
 
     /// Run Cindershift on Linux. Applies the daily warmth and brightness curve
     /// every minute via XRandR gamma. Uses GTK's event loop and shows a
@@ -238,10 +243,16 @@ mod linux {
         let display: Rc<RefCell<Option<Box<dyn crate::display::Display>>>> =
             Rc::new(RefCell::new(Some(display::active())));
 
+        // Register global hotkeys.
+        let mut hotkeys = LinuxHotkeys::new();
+        let config = Config::load();
+        hotkeys.register(&config.bindings);
+        let hk_queue = hotkeys.queue.clone();
+
         // Initial cycle.
         if let Some(ref mut d) = *display.borrow_mut() {
             let config = Config::load();
-            apply_cycle(d, &config);
+            apply_cycle(d, &config, 0, 0);
         }
 
         // Reapply every 60 seconds using _local (no Send requirement).
@@ -254,7 +265,9 @@ mod linux {
                 }
                 if let Some(ref mut d) = *d_ref.borrow_mut() {
                     let config = Config::load();
-                    apply_cycle(d, &config);
+                    let bt = BRIGHT_TRIM.load(Ordering::Relaxed);
+                    let wt = WARM_TRIM.load(Ordering::Relaxed);
+                    apply_cycle(d, &config, bt, wt);
                 }
                 gtk::glib::ControlFlow::Continue
             });
@@ -270,11 +283,30 @@ mod linux {
             }
         });
 
-        let _tray = build_tray_icon();
+        // Drain hotkey queue and dispatch actions every 200ms.
+        {
+            let d_ref = display.clone();
+            gtk::glib::timeout_add_local(
+                std::time::Duration::from_millis(200),
+                move || {
+                    let actions: Vec<Action> = if let Ok(mut q) = hk_queue.lock() {
+                        q.drain(..).collect()
+                    } else {
+                        vec![]
+                    };
+                    for action in actions {
+                        dispatch_action(action, &d_ref);
+                    }
+                    gtk::glib::ControlFlow::Continue
+                },
+            );
+        }
+
+        let _tray = LinuxTray::install();
+        let _hotkeys = hotkeys; // keep alive so Drop doesn't unregister early
 
         println!("Cindershift is running. Warmth and brightness follow the time of day.");
-        println!("Right-click the tray icon (if visible) for Settings and Quit.");
-        println!("Ctrl+C also quits and restores the screen.");
+        println!("Check the system tray for the icon. Ctrl+C quits and restores.");
 
         gtk::main();
 
@@ -282,6 +314,43 @@ mod linux {
         // triggers LinuxDisplay::drop() which restores the gamma ramps.
         drop(display.borrow_mut().take());
         println!("Cindershift stopped. Screen restored.");
+    }
+
+    fn dispatch_action(
+        action: Action,
+        display: &Rc<RefCell<Option<Box<dyn crate::display::Display>>>>,
+    ) {
+        match action {
+            Action::BrightnessUp => {
+                BRIGHT_TRIM.fetch_add(5, Ordering::Relaxed);
+            }
+            Action::BrightnessDown => {
+                BRIGHT_TRIM.fetch_sub(5, Ordering::Relaxed);
+            }
+            Action::WarmerNow => {
+                WARM_TRIM.fetch_add(250, Ordering::Relaxed);
+            }
+            Action::CoolerNow => {
+                WARM_TRIM.fetch_sub(250, Ordering::Relaxed);
+            }
+            Action::ToggleRedMode => {
+                // Red modes require Magnification API not available on Linux.
+                // Approximate by toggling a strong brightness reduction.
+                let current = BRIGHT_TRIM.load(Ordering::Relaxed);
+                if current < -40 {
+                    BRIGHT_TRIM.store(0, Ordering::Relaxed);
+                } else {
+                    BRIGHT_TRIM.store(-60, Ordering::Relaxed);
+                }
+            }
+        }
+        // Apply immediately so the change is felt at once (not on the next 60s tick).
+        if let Some(ref mut d) = *display.borrow_mut() {
+            let config = Config::load();
+            let bt = BRIGHT_TRIM.load(Ordering::Relaxed);
+            let wt = WARM_TRIM.load(Ordering::Relaxed);
+            apply_cycle(d, &config, bt, wt);
+        }
     }
 
     pub fn reset() {
@@ -301,10 +370,6 @@ mod linux {
         unsafe { signal(signum, handler) };
     }
 
-    // StatusIcon was removed from gtk-rs 0.18; tray support on Linux is TODO.
-    fn build_tray_icon() -> Option<()> {
-        None
-    }
 
     // Headless fallback when GTK is not available (e.g. server / Wayland-only).
     fn run_headless() {
@@ -312,7 +377,7 @@ mod linux {
         println!("Cindershift is running (headless). Press Ctrl+C to quit.");
         while !QUIT.load(Ordering::SeqCst) {
             let config = Config::load();
-            apply_cycle(&mut display, &config);
+            apply_cycle(&mut display, &config, 0, 0);
             for _ in 0..60 {
                 if QUIT.load(Ordering::SeqCst) {
                     break;
@@ -324,11 +389,19 @@ mod linux {
         println!("Cindershift stopped. Screen restored.");
     }
 
-    fn apply_cycle(display: &mut Box<dyn crate::display::Display>, config: &Config) {
+    fn apply_cycle(
+        display: &mut Box<dyn crate::display::Display>,
+        config: &Config,
+        bright_trim: i32,
+        warm_trim: i32,
+    ) {
         let loc = location_sun_curves(config);
         let warmth = loc.as_ref().map(|(w, _)| w).unwrap_or(&config.warmth);
         let brightness = loc.as_ref().map(|(_, b)| b).unwrap_or(&config.brightness);
-        let target = target_at(warmth, brightness, local_hour());
+        let mut target = target_at(warmth, brightness, local_hour());
+        // Apply trim from hotkeys on top of the curve.
+        target.brightness = (target.brightness + bright_trim as f32 / 100.0).clamp(0.01, 1.0);
+        target.warmth_kelvin = (target.warmth_kelvin + warm_trim as f32).clamp(1000.0, 10000.0);
         display.apply(target);
     }
 
