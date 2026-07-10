@@ -10,6 +10,10 @@ on:
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
 
+# Needed for softprops/action-gh-release to create the release and upload assets.
+permissions:
+  contents: write
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -78,8 +82,8 @@ jobs:
             ## Install
 
             1. Download `cindershift-windows-x86_64.exe`.
-            2. Verify the SHA256 checksum against `cindershift-windows-x86_64.exe.sha256`.
-            3. Run `cindershift install` to copy the binary to a stable location and enable autostart.
+            2. Verify the SHA256 checksum against `cindershift-windows-x86_64.exe.sha256` (optional, see below).
+            3. Run it. A setup window appears where you choose shortcuts (desktop, Start Menu, taskbar) and whether to start with Windows. Pick what you want and click Install.
 
             ## Verify checksum (PowerShell)
 
