@@ -23,6 +23,9 @@ pub struct Config {
     pub const_warmth: f32,
     pub const_bright: f32,
     pub bindings: Bindings,
+    /// Whether the first-run tutorial has been completed. False on a fresh install
+    /// so the tutorial plays once; set true once the user finishes it.
+    pub tutorial_seen: bool,
 }
 
 // ── On-disk format ────────────────────────────────────────────────────────────
@@ -43,6 +46,8 @@ struct ConfigFile {
     lon: Option<f64>,
     #[serde(default)]
     city: Option<String>,
+    #[serde(default)]
+    tutorial_seen: bool,
     // Legacy field — ignored on load, never written.
     #[serde(default, skip_serializing)]
     animations: Option<bool>,
@@ -110,6 +115,7 @@ impl Config {
             const_warmth,
             const_bright,
             bindings,
+            tutorial_seen: file.tutorial_seen,
         })
     }
 
@@ -169,6 +175,7 @@ impl Config {
             lat: self.location.as_ref().map(|l| l.latitude),
             lon: self.location.as_ref().map(|l| l.longitude),
             city: self.location.as_ref().and_then(|l| l.city_name.clone()),
+            tutorial_seen: self.tutorial_seen,
             animations: None,
         };
         toml::to_string_pretty(&file).ok()
@@ -255,6 +262,7 @@ impl Default for Config {
             const_warmth: 6500.0,
             const_bright: 0.8,
             bindings: Bindings::default(),
+            tutorial_seen: false,
         }
     }
 }
