@@ -130,7 +130,12 @@ mod macos {
     }
 
     fn apply_cycle(display: &mut Box<dyn crate::display::Display>, config: &Config) {
-        let loc = location_sun_curves(config);
+        // Location sun curves apply only in Day cycle mode; Constant holds its value.
+        let loc = if config.warmth.points().len() > 1 {
+            location_sun_curves(config)
+        } else {
+            None
+        };
         let warmth = loc.as_ref().map(|(w, _)| w).unwrap_or(&config.warmth);
         let brightness = loc.as_ref().map(|(_, b)| b).unwrap_or(&config.brightness);
         let target = target_at(warmth, brightness, local_hour());
@@ -392,7 +397,12 @@ mod linux {
         bright_trim: i32,
         warm_trim: i32,
     ) {
-        let loc = location_sun_curves(config);
+        // Location sun curves apply only in Day cycle mode; Constant holds its value.
+        let loc = if config.warmth.points().len() > 1 {
+            location_sun_curves(config)
+        } else {
+            None
+        };
         let warmth = loc.as_ref().map(|(w, _)| w).unwrap_or(&config.warmth);
         let brightness = loc.as_ref().map(|(_, b)| b).unwrap_or(&config.brightness);
         let mut target = target_at(warmth, brightness, local_hour());
@@ -918,7 +928,15 @@ mod windows {
         bright_trim: f32,
         warm_trim: f32,
     ) {
-        let loc = location_sun_curves(config);
+        // Location-based sun curves apply only in Day cycle mode (a multi-point
+        // curve). In Constant mode the single held value the user set must win, so
+        // we never override it with the day cycle for their location.
+        let day_cycle = config.warmth.points().len() > 1;
+        let loc = if day_cycle {
+            location_sun_curves(config)
+        } else {
+            None
+        };
         let warmth = loc.as_ref().map(|(w, _)| w).unwrap_or(&config.warmth);
         let brightness = loc.as_ref().map(|(_, b)| b).unwrap_or(&config.brightness);
         let mut target = target_at(warmth, brightness, local_hour());
