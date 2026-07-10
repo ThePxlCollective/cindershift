@@ -48,6 +48,21 @@ pub fn default_day_curves() -> (Curve, Curve) {
     )
 }
 
+/// The local sunset hour (0.0–24.0) for a location on a date, if it has one.
+/// Used to tell the user when Day cycle will start warming and dimming.
+pub fn sunset_hour(
+    location: Option<(f64, f64)>,
+    year: i32,
+    month: u32,
+    day: u32,
+    utc_offset_hours: f64,
+) -> Option<f32> {
+    let (lat, lon) = location?;
+    let jd = crate::sun::to_julian_day(year, month, day);
+    let set = crate::sun::sun_times(lat, lon, jd).sunset_utc?;
+    Some((set + utc_offset_hours).rem_euclid(24.0) as f32)
+}
+
 /// The warmth and brightness curves the Day cycle should follow. When a location
 /// is given they are anchored to that place's real sunrise and sunset for the
 /// date; otherwise the fixed-clock default is used. Both the settings preview and

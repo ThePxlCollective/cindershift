@@ -1622,16 +1622,14 @@ unsafe fn draw_card(dc: Handle, state: &State) {
     // Hint line that explains the current mode.
     let hint_day_loc;
     let hint = if state.day_cycle {
-        if let Some(ref city) = state.location_city {
-            hint_day_loc = format!("Day cycle follows real sunrise/sunset in {}.", city);
-            hint_day_loc.as_str()
-        } else if let (Some(lat), Some(lon)) = (state.location_lat, state.location_lon) {
+        let location = state.location_lat.zip(state.location_lon);
+        let (y, m, d) = local_date();
+        if let Some(set) = crate::config::sunset_hour(location, y, m, d, utc_offset_hours()) {
+            // Show the sunset so it is clear the day cycle is neutral by day and
+            // only warms and dims around sunset — not just because it is "evening".
             hint_day_loc = format!(
-                "Day cycle follows real sunrise/sunset at {:.2}\u{00B0}{}, {:.2}\u{00B0}{}.",
-                lat.abs(),
-                if lat >= 0.0 { "N" } else { "S" },
-                lon.abs(),
-                if lon >= 0.0 { "E" } else { "W" },
+                "Day cycle: neutral by day, warms and dims around sunset ({}).",
+                fmt_hour(set)
             );
             hint_day_loc.as_str()
         } else {
@@ -2325,6 +2323,20 @@ fn local_date() -> (i32, u32, u32) {
     let mut t: SystemTime = unsafe { mem::zeroed() };
     unsafe { GetLocalTime(&mut t) };
     (t.year as i32, t.month as u32, t.day as u32)
+}
+
+/// Format a 0.0–24.0 hour as a 12-hour clock time like "8:29 PM".
+fn fmt_hour(h: f32) -> String {
+    let total_min = (h * 60.0).round() as i32;
+    let mut hour = (total_min / 60) % 24;
+    let min = total_min % 60;
+    let suffix = if hour < 12 { "AM" } else { "PM" };
+    if hour == 0 {
+        hour = 12;
+    } else if hour > 12 {
+        hour -= 12;
+    }
+    format!("{hour}:{min:02} {suffix}")
 }
 
 /// UTC offset in fractional hours, from the difference between local and UTC time.

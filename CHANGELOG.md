@@ -3,6 +3,13 @@
 All notable changes to Cindershift, newest first. Dates are when each version
 was released.
 
+## v0.3.3
+
+- Day cycle now tells you what it is doing. The hint under the mode toggle shows
+  your sunset time and explains that Day cycle is neutral during the day and only
+  warms and dims around sunset. Before, a neutral daytime screen looked like Day
+  cycle was doing nothing; now it is clear it follows the sun, not the clock.
+
 ## v0.3.2
 
 - Fixed: in Day cycle mode, the live preview and what actually got applied could
