@@ -383,10 +383,10 @@ fn location_command(mut args: impl Iterator<Item = String>) {
 }
 
 fn print_schedule() {
-    let config = Config::default();
-    println!("How the screen would shift across the day with the default settings:");
+    let (warmth, brightness) = config::default_day_curves();
+    println!("How the screen would shift across the day in Day cycle mode:");
     for hour in [7.0, 12.0, 20.0, 23.0, 2.0] {
-        let target = target_at(&config.warmth, &config.brightness, hour);
+        let target = target_at(&warmth, &brightness, hour);
         println!(
             "  {:>2}:00   {:>5.0}K   brightness {:>3.0}%",
             hour as u32,

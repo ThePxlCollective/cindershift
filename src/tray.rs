@@ -59,6 +59,7 @@ const TPM_RIGHTALIGN: u32 = 0x0008;
 const ID_SETTINGS: usize = 1001;
 const ID_QUIT: usize = 1002;
 const ID_TRAY_VISIBILITY: usize = 1003;
+const ID_RESTORE: usize = 1004;
 const TRAY_UID: u32 = 1;
 
 use std::sync::atomic::AtomicBool;
@@ -332,6 +333,7 @@ unsafe extern "system" fn tray_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LP
                         1,
                     );
                 }
+                ID_RESTORE => crate::runtime::request_revert(),
                 ID_QUIT => PostQuitMessage(0),
                 _ => {}
             }
@@ -398,6 +400,12 @@ pub fn open_settings() {
 unsafe fn show_menu(hwnd: HWND) {
     let hmenu = CreatePopupMenu();
     AppendMenuW(hmenu, MF_STRING, ID_SETTINGS, wide("Settings").as_ptr());
+    AppendMenuW(
+        hmenu,
+        MF_STRING,
+        ID_RESTORE,
+        wide("Restore original screen").as_ptr(),
+    );
     AppendMenuW(hmenu, MF_SEPARATOR, 0, std::ptr::null());
     AppendMenuW(
         hmenu,

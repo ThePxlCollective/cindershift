@@ -7,8 +7,8 @@
 #[cfg(target_os = "windows")]
 pub use windows::{
     current_bright, current_red_mode, current_warmth, request_quit, request_rebind,
-    request_red_mode, request_settings_on_start, request_suspend_hotkeys, reset, run,
-    runtime_running, set_settings_open,
+    request_red_mode, request_revert, request_settings_on_start, request_suspend_hotkeys, reset,
+    run, runtime_running, set_settings_open,
 };
 
 #[cfg(target_os = "macos")]
@@ -497,6 +497,7 @@ mod windows {
     const WM_APP_REBIND: u32 = 0x8000 + 3;
     const WM_APP_MOUSE_BUTTON: u32 = 0x8000 + 4;
     const WM_APP_QUIT: u32 = 0x8000 + 5;
+    const WM_APP_REVERT: u32 = 0x8000 + 6;
 
     // Set when the user launched Cindershift by clicking its icon (as opposed to
     // the silent autostart launch), so the run loop opens Settings once the tray
@@ -529,6 +530,12 @@ mod windows {
     /// window's Quit button. No-op if nothing is running.
     pub fn request_quit() {
         post(WM_APP_QUIT, 0);
+    }
+
+    /// Ask the running app to restore the screen to its original state and turn the
+    /// effect off. Posted by "Restore original screen". No-op if nothing is running.
+    pub fn request_revert() {
+        post(WM_APP_REVERT, 0);
     }
 
     /// Mark that Settings should open as soon as the run loop's tray is ready.
@@ -731,8 +738,11 @@ mod windows {
         let mut bright_trim: f32 = 0.0;
         let mut warm_trim: f32 = 0.0;
 
-        // Set the screen for right now, then keep it current on a one minute timer.
-        apply_cycle(&mut display, &config, bright_trim, warm_trim);
+        // Set the screen for right now only if the user has turned the effect on.
+        // On a fresh install (engaged = false) the screen is left completely alone.
+        if config.engaged {
+            apply_cycle(&mut display, &config, bright_trim, warm_trim);
+        }
         // SAFETY: two thread timers — TIMER_CYCLE reloads config every minute,
         // TIMER_RAMP silently re-applies the gamma ramp every 3 s to compensate
         // for GPU driver resets (NVIDIA resets SetDeviceGammaRamp after hotkey fires).
@@ -805,6 +815,16 @@ mod windows {
                 }
                 // The Settings window's Quit button asked us to shut down.
                 WM_APP_QUIT => break,
+                // "Restore original screen": put the screen back exactly and turn
+                // the effect off so nothing is applied until the user engages again.
+                WM_APP_REVERT => {
+                    display.restore_original();
+                    mode = RedMode::Off;
+                    CURRENT_MODE.store(0, Ordering::SeqCst);
+                    config = Config::load();
+                    config.engaged = false;
+                    config.save();
+                }
                 // The bindings panel is open and wants every combo, so drop ours.
                 WM_APP_SUSPEND => {
                     hotkeys.unregister();
@@ -816,7 +836,13 @@ mod windows {
                     hotkeys.unregister();
                     config = Config::load();
                     hotkeys.register(&config.bindings);
-                    apply_cycle(&mut display, &config, bright_trim, warm_trim);
+                    if config.engaged {
+                        apply_cycle(&mut display, &config, bright_trim, warm_trim);
+                    } else {
+                        // Not engaged (e.g. the user closed Settings without saving):
+                        // undo any live preview so the screen returns to original.
+                        display.restore_original();
+                    }
                 }
                 WM_APP_MOUSE_BUTTON => {
                     if let Some(btn) = MouseButton::from_code(message.w_param as u32) {
@@ -844,10 +870,13 @@ mod windows {
                     if SETTINGS_OPEN.load(Ordering::SeqCst) {
                         // nothing
                     } else if message.w_param == TIMER_CYCLE {
-                        // Full cycle: reload config so schedule changes land.
+                        // Full cycle: reload config so schedule changes land. Only
+                        // drive the screen when the user has turned the effect on.
                         config = Config::load();
-                        apply_cycle(&mut display, &config, bright_trim, warm_trim);
-                    } else if message.w_param == TIMER_RAMP {
+                        if config.engaged {
+                            apply_cycle(&mut display, &config, bright_trim, warm_trim);
+                        }
+                    } else if message.w_param == TIMER_RAMP && config.engaged {
                         // Quick refresh: just re-push the ramp without reloading.
                         apply_cycle(&mut display, &config, bright_trim, warm_trim);
                     }
@@ -973,6 +1002,13 @@ mod windows {
         bright_trim: &mut f32,
         warm_trim: &mut f32,
     ) {
+        // Using a warmth or brightness hotkey turns the effect on if it was off, so
+        // the change sticks and keeps being applied. Red mode is transient and does
+        // not need this. The nudges below persist the values themselves.
+        if !matches!(action, Action::ToggleRedMode) && !config.engaged {
+            config.engaged = true;
+            config.save();
+        }
         match action {
             Action::ToggleRedMode => {
                 *mode = mode.next();

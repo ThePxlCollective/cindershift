@@ -26,6 +26,26 @@ pub struct Config {
     /// Whether the first-run tutorial has been completed. False on a fresh install
     /// so the tutorial plays once; set true once the user finishes it.
     pub tutorial_seen: bool,
+    /// Whether Cindershift is actively driving the screen. False on a fresh install
+    /// (and after "Restore original screen"), so the screen is left completely
+    /// untouched until the user turns the effect on by adjusting it and saving.
+    pub engaged: bool,
+}
+
+/// The built-in day cycle: warm and dim overnight, bright and neutral at midday.
+/// Used when the user is in Day cycle mode. Kept separate from `Config::default`
+/// so a fresh install can default to a neutral Constant that changes nothing.
+pub fn default_day_curves() -> (Curve, Curve) {
+    (
+        Curve::new(vec![
+            (1.0, 1900.0),
+            (6.0, 6500.0),
+            (12.0, 6500.0),
+            (19.0, 4000.0),
+            (22.0, 2700.0),
+        ]),
+        Curve::new(vec![(0.0, 0.30), (8.0, 1.00), (20.0, 0.80), (22.0, 0.50)]),
+    )
 }
 
 // ── On-disk format ────────────────────────────────────────────────────────────
@@ -48,6 +68,8 @@ struct ConfigFile {
     city: Option<String>,
     #[serde(default)]
     tutorial_seen: bool,
+    #[serde(default)]
+    engaged: bool,
     // Legacy field — ignored on load, never written.
     #[serde(default, skip_serializing)]
     animations: Option<bool>,
@@ -116,6 +138,7 @@ impl Config {
             const_bright,
             bindings,
             tutorial_seen: file.tutorial_seen,
+            engaged: file.engaged,
         })
     }
 
@@ -176,6 +199,7 @@ impl Config {
             lon: self.location.as_ref().map(|l| l.longitude),
             city: self.location.as_ref().and_then(|l| l.city_name.clone()),
             tutorial_seen: self.tutorial_seen,
+            engaged: self.engaged,
             animations: None,
         };
         toml::to_string_pretty(&file).ok()
@@ -249,20 +273,19 @@ pub fn config_path() -> Option<std::path::PathBuf> {
 
 impl Default for Config {
     fn default() -> Self {
+        // A fresh install defaults to Constant at neutral daylight (6500K, full
+        // brightness). Applying this changes nothing on screen, so even once the
+        // user engages it, the screen only shifts when they move something. The
+        // day cycle curve lives in `default_day_curves` and is used when chosen.
         Config {
             location: None,
-            warmth: Curve::new(vec![
-                (1.0, 1900.0),
-                (6.0, 6500.0),
-                (12.0, 6500.0),
-                (19.0, 4000.0),
-                (22.0, 2700.0),
-            ]),
-            brightness: Curve::new(vec![(0.0, 0.30), (8.0, 1.00), (20.0, 0.80), (22.0, 0.50)]),
+            warmth: Curve::new(vec![(0.0, 6500.0)]),
+            brightness: Curve::new(vec![(0.0, 1.0)]),
             const_warmth: 6500.0,
-            const_bright: 0.8,
+            const_bright: 1.0,
             bindings: Bindings::default(),
             tutorial_seen: false,
+            engaged: false,
         }
     }
 }

@@ -149,6 +149,8 @@ const HIT_TUT: u8 = 11; // "Tutorial" button in the header
 const HIT_TUT_NEXT: u8 = 12;
 const HIT_TUT_BACK: u8 = 13;
 const HIT_TUT_SKIP: u8 = 14;
+const HIT_TUT_SETLOC: u8 = 15; // "Set" button on the tutorial location step
+const HIT_TUT_SKIPLOC: u8 = 16; // "Skip for now" link, shown only after a failed lookup
 const HIT_GEAR: u8 = 9;
 const HIT_BACK: u8 = 20;
 const HIT_SWATCH0: u8 = 30; // + index (0..3)
@@ -170,7 +172,7 @@ const PAGE_TUTORIAL: u8 = 3;
 
 /// The first-run tutorial, shown one card at a time. Kept short and plain: a
 /// title and a couple of sentences each, matching the campfire look of the rest.
-const TUTORIAL_SLIDES: [(&str, &str); 6] = [
+const TUTORIAL_SLIDES: [(&str, &str); 7] = [
     (
         "Welcome to Cindershift",
         "Cindershift warms and dims your screen through the day, and gives you a true red light at night to ease eye strain and protect your sleep. Here is a quick tour.",
@@ -192,10 +194,17 @@ const TUTORIAL_SLIDES: [(&str, &str); 6] = [
         "Cindershift runs quietly in the system tray and starts with Windows. Click its icon whenever you want to open these settings. It only changes your screen while it is running.",
     ),
     (
+        "Set your location",
+        "Day cycle needs to know roughly where you are so it can follow your local sunrise and sunset. Enter your postal / ZIP code below. This is only used to look up your area's coordinates once; nothing is tracked and nothing about you is stored or sent anywhere else.",
+    ),
+    (
         "Your screen is safe",
-        "Whenever you quit, using the Quit button here, the tray menu, or Ctrl+Alt+Q, your screen returns exactly to how it was before. Nothing is left behind.",
+        "Whenever you quit, using the Restore original screen option, the tray menu, or Ctrl+Alt+Q, your screen returns exactly to how it was before. Nothing is left behind.",
     ),
 ];
+
+/// Index of the interactive location step inside `TUTORIAL_SLIDES`.
+const TUT_LOC_STEP: usize = 5;
 
 struct State {
     day_cycle: bool,
@@ -221,7 +230,6 @@ struct State {
     f_label: Handle,
     f_value: Handle,
     f_small: Handle,
-    restore: ScreenTarget,
     saved: bool,
 }
 
@@ -637,10 +645,8 @@ unsafe fn on_create(hwnd: HWND, lp: LPARAM) -> LRESULT {
         )
     };
 
-    // Restore-on-cancel is the value on screen right now (the day curve or the held
-    // constant), which is not the same as the Constant slider seed in Day cycle.
     let config = Config::load();
-    let now = target_at(&config.warmth, &config.brightness, local_hour());
+    let engaged = config.engaged;
 
     let state = Box::new(State {
         day_cycle: init[2] != 0,
@@ -672,10 +678,6 @@ unsafe fn on_create(hwnd: HWND, lp: LPARAM) -> LRESULT {
         f_label: mkfont(-16, 500),
         f_value: mkfont(-16, 600),
         f_small: mkfont(-13, 400),
-        restore: ScreenTarget {
-            warmth_kelvin: now.warmth_kelvin,
-            brightness: now.brightness,
-        },
         saved: false,
     });
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(state) as isize);
@@ -687,7 +689,11 @@ unsafe fn on_create(hwnd: HWND, lp: LPARAM) -> LRESULT {
     if crate::runtime::runtime_running() {
         crate::runtime::set_settings_open(true);
     }
-    push_preview(hwnd);
+    // Only start previewing on the screen if the effect is already on. On a fresh
+    // install (not engaged) the screen stays untouched until the user adjusts it.
+    if engaged {
+        push_preview(hwnd);
+    }
     0
 }
 
@@ -698,9 +704,6 @@ unsafe fn on_destroy(hwnd: HWND) -> LRESULT {
     let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut State;
     if !ptr.is_null() {
         let state = Box::from_raw(ptr);
-        if !state.saved {
-            crate::display::preview(state.restore);
-        }
         if !state.edit_city.is_null() {
             DestroyWindow(state.edit_city);
         }
@@ -764,6 +767,16 @@ fn r_tut_next() -> Rect {
 }
 fn r_tut_skip() -> Rect {
     rect(166, 420, 274, 448)
+}
+// Location step: postal-code input, a Set button, and a skip-after-failure link.
+fn r_tut_loc_edit() -> Rect {
+    rect(40, 236, 300, 270)
+}
+fn r_tut_loc_set() -> Rect {
+    rect(312, 236, 400, 270)
+}
+fn r_tut_loc_skip() -> Rect {
+    rect(150, 344, 290, 366)
 }
 fn r_loc_row() -> Rect {
     rect(24, 362, 416, 386)
@@ -857,12 +870,19 @@ fn hit_test_location(x: i32, y: i32) -> u8 {
     HIT_NONE
 }
 
-fn hit_test_tutorial(x: i32, y: i32, step: usize, can_skip: bool) -> u8 {
+fn hit_test_tutorial(x: i32, y: i32, step: usize, can_skip: bool, loc_failed: bool) -> u8 {
     // Close and Skip are only offered on a replay, never on the forced first run.
     if can_skip && r_close().contains(x, y) {
         return HIT_CLOSE;
     }
-    if can_skip && r_tut_skip().contains(x, y) {
+    if step == TUT_LOC_STEP {
+        if r_tut_loc_set().contains(x, y) {
+            return HIT_TUT_SETLOC;
+        }
+        if loc_failed && r_tut_loc_skip().contains(x, y) {
+            return HIT_TUT_SKIPLOC;
+        }
+    } else if can_skip && r_tut_skip().contains(x, y) {
         return HIT_TUT_SKIP;
     }
     if step > 0 && r_tut_back().contains(x, y) {
@@ -1011,26 +1031,68 @@ unsafe fn on_lbutton_down(hwnd: HWND, lp: LPARAM) {
 
 /// A click while the first-run tutorial is showing.
 unsafe fn on_tutorial_click(hwnd: HWND, state: &mut State, x: i32, y: i32) {
-    match hit_test_tutorial(x, y, state.tutorial_step, state.tutorial_can_skip) {
+    match hit_test_tutorial(
+        x,
+        y,
+        state.tutorial_step,
+        state.tutorial_can_skip,
+        state.geocode_failed,
+    ) {
         HIT_TUT_BACK => {
             if state.tutorial_step > 0 {
+                tutorial_leave_step(state);
                 state.tutorial_step -= 1;
+                tutorial_enter_step(hwnd, state);
                 repaint(hwnd);
             }
         }
         HIT_TUT_NEXT => {
+            // The location step must have a location before it lets you continue.
+            if state.tutorial_step == TUT_LOC_STEP && state.location_lat.is_none() {
+                return;
+            }
             if state.tutorial_step + 1 < TUTORIAL_SLIDES.len() {
+                tutorial_leave_step(state);
                 state.tutorial_step += 1;
+                tutorial_enter_step(hwnd, state);
                 repaint(hwnd);
             } else {
-                // Finished the last slide: remember it and drop into normal Settings.
                 finish_tutorial(state);
                 state.page = PAGE_MAIN;
                 repaint(hwnd);
             }
         }
+        HIT_TUT_SETLOC => {
+            // Look up the entered postal / ZIP code (worldwide, via OpenStreetMap).
+            if let Some(code) = read_edit_str(state.edit_city) {
+                let code = code.trim().to_string();
+                if !code.is_empty() {
+                    match crate::geocode::lookup_postal(&code) {
+                        Some((lat, lon, display)) => {
+                            state.location_lat = Some(lat);
+                            state.location_lon = Some(lon);
+                            state.location_city = Some(display);
+                            state.geocode_failed = false;
+                            save_location(state);
+                        }
+                        None => state.geocode_failed = true,
+                    }
+                    repaint(hwnd);
+                }
+            }
+        }
+        // Only offered after a failed lookup, so nobody is stuck offline.
+        HIT_TUT_SKIPLOC => {
+            if state.tutorial_step + 1 < TUTORIAL_SLIDES.len() {
+                tutorial_leave_step(state);
+                state.tutorial_step += 1;
+                tutorial_enter_step(hwnd, state);
+                repaint(hwnd);
+            }
+        }
         // Skip and close are only reachable on a replay, never on first run.
         HIT_TUT_SKIP => {
+            tutorial_leave_step(state);
             state.page = PAGE_MAIN;
             repaint(hwnd);
         }
@@ -1038,6 +1100,39 @@ unsafe fn on_tutorial_click(hwnd: HWND, state: &mut State, x: i32, y: i32) {
             DestroyWindow(hwnd);
         }
         _ => {}
+    }
+}
+
+/// Set up whatever a tutorial step needs when it becomes visible. Only the
+/// location step needs anything: a postal-code text box.
+unsafe fn tutorial_enter_step(hwnd: HWND, state: &mut State) {
+    if state.tutorial_step == TUT_LOC_STEP {
+        state.geocode_failed = false;
+        let inst = GetModuleHandleW(std::ptr::null());
+        let rc = r_tut_loc_edit();
+        state.edit_city = CreateWindowExW(
+            WS_EX_CLIENTEDGE,
+            wide("EDIT").as_ptr(),
+            std::ptr::null(),
+            WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
+            rc.left,
+            rc.top,
+            rc.right - rc.left,
+            rc.bottom - rc.top,
+            hwnd,
+            std::ptr::null_mut(),
+            inst,
+            std::ptr::null_mut(),
+        );
+        SetFocus(state.edit_city);
+    }
+}
+
+/// Tear down whatever a tutorial step created before leaving it.
+unsafe fn tutorial_leave_step(state: &mut State) {
+    if state.tutorial_step == TUT_LOC_STEP && !state.edit_city.is_null() {
+        DestroyWindow(state.edit_city);
+        state.edit_city = std::ptr::null_mut();
     }
 }
 
@@ -1092,10 +1187,10 @@ unsafe fn on_location_click(hwnd: HWND, state: &mut State, x: i32, y: i32) {
             repaint(hwnd);
         }
         HIT_SET_LOC => {
-            if let Some(city) = read_edit_str(state.edit_city) {
-                let city = city.trim().to_string();
+            if let Some(code) = read_edit_str(state.edit_city) {
+                let city = code.trim().to_string();
                 if !city.is_empty() {
-                    match crate::geocode::lookup(&city) {
+                    match crate::geocode::lookup_postal(&city) {
                         Some((lat, lon, display)) => {
                             state.location_lat = Some(lat);
                             state.location_lon = Some(lon);
@@ -1289,14 +1384,12 @@ unsafe fn on_timer(hwnd: HWND) {
         if rb != state.last_bright {
             state.last_bright = rb;
             state.bright = rb.clamp(BRIGHT_MIN, BRIGHT_MAX);
-            state.restore.brightness = rb as f32 / 100.0;
             changed = true;
         }
         let rw = crate::runtime::current_warmth();
         if rw != state.last_warmth {
             state.last_warmth = rw;
             state.warmth = rw.clamp(WARMTH_MIN, WARMTH_MAX);
-            state.restore.warmth_kelvin = rw as f32;
             changed = true;
         }
     }
@@ -1324,7 +1417,13 @@ unsafe fn on_mouse_move(hwnd: HWND, lp: LPARAM) {
         let h = match state.page {
             PAGE_BINDINGS => hit_test_bindings(x, y),
             PAGE_LOCATION => hit_test_location(x, y),
-            PAGE_TUTORIAL => hit_test_tutorial(x, y, state.tutorial_step, state.tutorial_can_skip),
+            PAGE_TUTORIAL => hit_test_tutorial(
+                x,
+                y,
+                state.tutorial_step,
+                state.tutorial_can_skip,
+                state.geocode_failed,
+            ),
             _ => hit_test(x, y),
         };
         if h != state.hovered {
@@ -1354,13 +1453,15 @@ unsafe fn save(state: &mut State) {
     config.const_warmth = state.warmth as f32;
     config.const_bright = state.bright as f32 / 100.0;
     if state.day_cycle {
-        let d = Config::default();
-        config.warmth = d.warmth;
-        config.brightness = d.brightness;
+        let (w, b) = crate::config::default_day_curves();
+        config.warmth = w;
+        config.brightness = b;
     } else {
         config.warmth = Curve::new(vec![(0.0, state.warmth as f32)]);
         config.brightness = Curve::new(vec![(0.0, state.bright as f32 / 100.0)]);
     }
+    // Saving turns the effect on: from here the runtime drives the screen.
+    config.engaged = true;
     config.save();
     state.saved = true;
 }
@@ -1370,8 +1471,8 @@ unsafe fn save(state: &mut State) {
 /// the constant values, so switching back to Constant restores them intact.
 fn shown_values(state: &State) -> (i32, i32) {
     if state.day_cycle {
-        let d = Config::default();
-        let t = target_at(&d.warmth, &d.brightness, local_hour());
+        let (wc, bc) = crate::config::default_day_curves();
+        let t = target_at(&wc, &bc, local_hour());
         let w = (t.warmth_kelvin as i32).clamp(WARMTH_MIN, WARMTH_MAX);
         let b = ((t.brightness * 100.0) as i32).clamp(BRIGHT_MIN, BRIGHT_MAX);
         (w, b)
@@ -1777,7 +1878,10 @@ unsafe fn draw_tutorial_page(dc: Handle, state: &State) {
         draw_close(dc, state.hovered == HIT_CLOSE);
     }
 
-    // Slide title and body.
+    let on_location = step == TUT_LOC_STEP;
+    let loc_set = state.location_lat.is_some();
+
+    // Title.
     text(
         dc,
         title,
@@ -1786,14 +1890,67 @@ unsafe fn draw_tutorial_page(dc: Handle, state: &State) {
         TEXT,
         state.f_title,
     );
-    text(
-        dc,
-        body,
-        &rect(40, 150, W - 40, 344),
-        DT_LEFT | DT_WORDBREAK,
-        TEXT,
-        state.f_label,
-    );
+
+    if on_location {
+        // Privacy explanation, kept small to leave room for the input below.
+        text(
+            dc,
+            body,
+            &rect(40, 132, W - 40, 232),
+            DT_LEFT | DT_WORDBREAK,
+            TEXT,
+            state.f_small,
+        );
+        // The postal-code EDIT control paints itself; draw its Set button.
+        let setb = r_tut_loc_set();
+        let fill = if state.hovered == HIT_TUT_SETLOC {
+            EMBER_HI
+        } else {
+            EMBER
+        };
+        solid_round(dc, &setb, 9, fill);
+        text(dc, "Set", &setb, CENTER, INK, state.f_value);
+        // Status under the input: the resolved place, or an error plus a skip link.
+        if state.geocode_failed {
+            text(
+                dc,
+                "Couldn't find that code \u{2014} check it and try again,",
+                &rect(40, 288, W - 40, 332),
+                DT_LEFT | DT_WORDBREAK,
+                TEXT_MUTED,
+                state.f_small,
+            );
+            let skip = r_tut_loc_skip();
+            let color = if state.hovered == HIT_TUT_SKIPLOC {
+                TEXT
+            } else {
+                EMBER
+            };
+            text(dc, "or skip for now", &skip, CENTER, color, state.f_small);
+        } else if loc_set {
+            if let Some(ref place) = state.location_city {
+                let short: String = place.split(',').take(2).collect::<Vec<_>>().join(",");
+                let msg = format!("Location set: {}", short.trim());
+                text(
+                    dc,
+                    &msg,
+                    &rect(40, 288, W - 40, 332),
+                    DT_LEFT | DT_WORDBREAK,
+                    EMBER,
+                    state.f_small,
+                );
+            }
+        }
+    } else {
+        text(
+            dc,
+            body,
+            &rect(40, 150, W - 40, 344),
+            DT_LEFT | DT_WORDBREAK,
+            TEXT,
+            state.f_label,
+        );
+    }
 
     // Progress dots, one per slide, the current one lit.
     let n = TUTORIAL_SLIDES.len() as i32;
@@ -1820,19 +1977,23 @@ unsafe fn draw_tutorial_page(dc: Handle, state: &State) {
         text(dc, "Back", &back, CENTER, TEXT, state.f_label);
     }
 
-    // Next / Got it (amber).
+    // Next / Got it. On the location step it stays disabled until a location is set.
     let next = r_tut_next();
-    let fill = if state.hovered == HIT_TUT_NEXT {
+    let enabled = !on_location || loc_set;
+    let fill = if !enabled {
+        SURFACE
+    } else if state.hovered == HIT_TUT_NEXT {
         EMBER_HI
     } else {
         EMBER
     };
     solid_round(dc, &next, 9, fill);
     let label = if last { "Got it" } else { "Next \u{25b8}" };
-    text(dc, label, &next, CENTER, INK, state.f_value);
+    let label_color = if enabled { INK } else { TEXT_MUTED };
+    text(dc, label, &next, CENTER, label_color, state.f_value);
 
-    // Skip link (replay only).
-    if state.tutorial_can_skip {
+    // Skip-tour link (replay only, and not on the location step).
+    if state.tutorial_can_skip && !on_location {
         let skip = r_tut_skip();
         let color = if state.hovered == HIT_TUT_SKIP {
             TEXT
@@ -1963,7 +2124,7 @@ unsafe fn draw_location_page(dc: Handle, state: &State) {
 
     text(
         dc,
-        "Type your city and Cindershift will look up your sunrise and sunset times.",
+        "Enter your postal / ZIP code to set your local sunrise and sunset times.",
         &rect(24, 56, 416, 76),
         LEFT,
         TEXT_MUTED,
@@ -1972,8 +2133,8 @@ unsafe fn draw_location_page(dc: Handle, state: &State) {
 
     text(
         dc,
-        "City",
-        &rect(24, 98, 200, 116),
+        "Postal / ZIP code",
+        &rect(24, 98, 260, 116),
         LEFT,
         TEXT,
         state.f_label,
@@ -1983,7 +2144,7 @@ unsafe fn draw_location_page(dc: Handle, state: &State) {
     if state.geocode_failed {
         text(
             dc,
-            "City not found. Check the spelling and try again.",
+            "Code not found. Check it and try again.",
             &rect(24, 158, 416, 176),
             LEFT,
             EMBER,
