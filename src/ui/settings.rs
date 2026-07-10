@@ -793,7 +793,7 @@ fn r_bind_clear(i: i32) -> Rect {
     rect(392, top + 8, 416, top + 32)
 }
 
-fn hit_test(x: i32, y: i32, day_cycle: bool) -> u8 {
+fn hit_test(x: i32, y: i32) -> u8 {
     if r_close().contains(x, y) {
         return HIT_CLOSE;
     }
@@ -826,10 +826,13 @@ fn hit_test(x: i32, y: i32, day_cycle: bool) -> u8 {
     if r_quit().contains(x, y) {
         return HIT_QUIT;
     }
-    if !day_cycle && r_warmth_row().contains(x, y) {
+    // The slider rows are hit-testable in both modes. In Day cycle they are
+    // visually locked, but clicking one switches to Constant so the slider comes
+    // alive instead of feeling dead (handled in on_click).
+    if r_warmth_row().contains(x, y) {
         return HIT_WARMTH;
     }
-    if !day_cycle && r_bright_row().contains(x, y) {
+    if r_bright_row().contains(x, y) {
         return HIT_BRIGHT;
     }
     if r_header().contains(x, y) {
@@ -921,7 +924,7 @@ unsafe fn on_lbutton_down(hwnd: HWND, lp: LPARAM) {
         return;
     }
 
-    match hit_test(x, y, state.day_cycle) {
+    match hit_test(x, y) {
         HIT_CLOSE => {
             DestroyWindow(hwnd);
         }
@@ -962,6 +965,8 @@ unsafe fn on_lbutton_down(hwnd: HWND, lp: LPARAM) {
             }
         }
         HIT_WARMTH => {
+            // Touching a slider in Day cycle switches to Constant so it comes alive.
+            state.day_cycle = false;
             state.drag = HIT_WARMTH;
             SetCapture(hwnd);
             state.warmth = value_from_x(x, WARMTH_MIN, WARMTH_MAX);
@@ -970,6 +975,7 @@ unsafe fn on_lbutton_down(hwnd: HWND, lp: LPARAM) {
             repaint(hwnd);
         }
         HIT_BRIGHT => {
+            state.day_cycle = false;
             state.drag = HIT_BRIGHT;
             SetCapture(hwnd);
             state.bright = value_from_x(x, BRIGHT_MIN, BRIGHT_MAX);
@@ -1319,7 +1325,7 @@ unsafe fn on_mouse_move(hwnd: HWND, lp: LPARAM) {
             PAGE_BINDINGS => hit_test_bindings(x, y),
             PAGE_LOCATION => hit_test_location(x, y),
             PAGE_TUTORIAL => hit_test_tutorial(x, y, state.tutorial_step, state.tutorial_can_skip),
-            _ => hit_test(x, y, state.day_cycle),
+            _ => hit_test(x, y),
         };
         if h != state.hovered {
             state.hovered = h;
@@ -1523,7 +1529,7 @@ unsafe fn draw_card(dc: Handle, state: &State) {
             );
             hint_day_loc.as_str()
         } else {
-            "Day cycle follows the built-in curve. The sliders are locked."
+            "Day cycle follows the built-in curve. Tap a slider to switch to Constant."
         }
     } else {
         "Constant holds this warmth and brightness all day."
