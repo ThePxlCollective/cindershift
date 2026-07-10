@@ -116,12 +116,13 @@ fn create_shortcuts(exe_path: &str) {
     };
 
     for lnk in &[desktop, start_menu] {
+        // Each statement is separated by semicolons — no line-continuation needed.
         let script = format!(
-            r#"$ws = New-Object -ComObject WScript.Shell; \
-$s = $ws.CreateShortcut('{lnk}'); \
-$s.TargetPath = '{exe_path}'; \
-$s.Description = 'Cindershift — daily screen warmth and brightness'; \
-$s.Save()"#,
+            "$ws = New-Object -ComObject WScript.Shell; \
+             $s = $ws.CreateShortcut('{lnk}'); \
+             $s.TargetPath = '{exe_path}'; \
+             $s.Description = 'Cindershift - daily screen warmth and brightness'; \
+             $s.Save()",
             lnk = lnk,
             exe_path = exe_path
         );
