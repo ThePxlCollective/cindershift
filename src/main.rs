@@ -3,7 +3,7 @@
 //! With no arguments Cindershift starts running: it shifts the screen's warmth
 //! and brightness through the day, registers its hotkeys, and holds whatever mode
 //! you pick until you quit. A few small subcommands help alongside it:
-//!   settings       open the curve editor to adjust warmth and brightness
+//!   settings       open the settings window to adjust warmth and brightness
 //!   install        copy this binary to a stable location and enable autostart
 //!   schedule       print how the day's warmth and brightness curve would look
 //!   autostart ...  turn launch-at-login on, off, or show its status
@@ -78,9 +78,16 @@ fn install_command() {
         return;
     }
 
-    if let Err(e) = std::fs::copy(&exe, &install_path) {
-        println!("Could not copy binary: {e}");
-        return;
+    // Skip the copy when this binary IS the installed copy — running `cindershift
+    // install` again to refresh shortcuts shouldn't fail because the exe is in use.
+    let already_installed = exe.canonicalize().ok()
+        == install_path.canonicalize().ok();
+
+    if !already_installed {
+        if let Err(e) = std::fs::copy(&exe, &install_path) {
+            println!("Could not copy binary: {e}");
+            return;
+        }
     }
 
     let path_str = install_path.to_string_lossy().into_owned();
@@ -103,20 +110,26 @@ fn install_command() {
 /// WScript.Shell COM object, so the user can pin or launch without the tray.
 #[cfg(target_os = "windows")]
 fn create_shortcuts(exe_path: &str) {
-    let desktop = match std::env::var("USERPROFILE") {
-        Ok(p) => format!(r"{}\Desktop\Cindershift.lnk", p),
+    let appdata = match std::env::var("APPDATA") {
+        Ok(p) => p,
         Err(_) => return,
     };
-    let start_menu = match std::env::var("APPDATA") {
-        Ok(p) => format!(
-            r"{}\Microsoft\Windows\Start Menu\Programs\Cindershift.lnk",
-            p
-        ),
+    let userprofile = match std::env::var("USERPROFILE") {
+        Ok(p) => p,
         Err(_) => return,
     };
 
-    for lnk in &[desktop, start_menu] {
-        // Each statement is separated by semicolons — no line-continuation needed.
+    let desktop = format!(r"{}\Desktop\Cindershift.lnk", userprofile);
+    let start_menu = format!(
+        r"{}\Microsoft\Windows\Start Menu\Programs\Cindershift.lnk",
+        appdata
+    );
+    let taskbar = format!(
+        r"{}\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\Cindershift.lnk",
+        appdata
+    );
+
+    for lnk in &[desktop, start_menu, taskbar] {
         let script = format!(
             "$ws = New-Object -ComObject WScript.Shell; \
              $s = $ws.CreateShortcut('{lnk}'); \
@@ -132,10 +145,7 @@ fn create_shortcuts(exe_path: &str) {
     }
 
     println!();
-    println!("Shortcuts created on your Desktop and in the Start Menu.");
-    println!("Cindershift runs in the system tray. On Windows 11 it may start in");
-    println!("the hidden-icon overflow (^ arrow). Drag it to the visible tray area");
-    println!("to pin it — Windows will remember the position after that.");
+    println!("Shortcuts created: Desktop, Start Menu, and taskbar.");
 }
 
 fn autostart_command(action: Option<&str>) {

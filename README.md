@@ -38,7 +38,7 @@ Grab `cindershift.exe` from the [latest release](https://github.com/ThePxlCollec
 
     cindershift install
 
-That copies it somewhere stable, turns on launch at login, and creates shortcuts on your Desktop and in the Start Menu so you can find it easily.
+That copies it somewhere stable, turns on launch at login, and creates shortcuts on your Desktop, in the Start Menu, and pinned to the taskbar.
 
 To start it right away without logging out:
 
@@ -46,14 +46,7 @@ To start it right away without logging out:
 
 To turn it off for good, press Ctrl+Alt+Q and run `cindershift autostart off`.
 
-### Pinning the tray icon (Windows 11)
-
-After installing, Cindershift shows up in the system tray. On Windows 11 it may land in the hidden icon overflow (the `^` arrow at the right end of the taskbar). To keep it visible permanently:
-
-1. Right-click the Cindershift icon in the tray and choose **Tray visibility**. This opens the Windows taskbar settings page directly.
-2. Under **Other system tray icons**, toggle Cindershift on.
-
-That's it. The icon will stay visible from then on, including after reboots.
+You can run `cindershift install` again at any time to refresh the shortcuts if they disappear.
 
 ## Keys
 
@@ -62,6 +55,8 @@ That's it. The icon will stay visible from then on, including after reboots.
 - Ctrl+Alt+Q quits and puts your screen back to normal
 
 Right-click the tray icon (or double-click it) for Settings. In there you choose Day cycle, where the screen shifts through the day on its own, or Constant, where it holds one warmth and brightness you set. You can also flip on a red mode from the swatches without touching the keyboard.
+
+Right-clicking the tray icon also has a **Tray visibility** option that opens the Windows taskbar settings directly, if you need to adjust where the icon sits.
 
 ### Rebinding keys and mouse buttons
 

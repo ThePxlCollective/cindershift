@@ -9,7 +9,7 @@
 use crate::ui;
 use std::ffi::c_void;
 use std::mem;
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 
 type Handle = *mut c_void;
 type HWND = Handle;
@@ -30,14 +30,11 @@ const WM_CONTEXTMENU: u32 = 0x007B;
 const NIF_MESSAGE: u32 = 0x00000001;
 const NIF_ICON: u32 = 0x00000002;
 const NIF_TIP: u32 = 0x00000004;
-const NIF_INFO: u32 = 0x00000010;
 const NIF_GUID: u32 = 0x00000020;
 const NIM_ADD: u32 = 0x00000000;
-const NIM_MODIFY: u32 = 0x00000001;
 const NIM_DELETE: u32 = 0x00000002;
 const NIM_SETVERSION: u32 = 0x00000004;
 const NOTIFYICON_VERSION_4: u32 = 4;
-const NIIF_INFO: u32 = 0x00000001;
 
 // A stable GUID so Windows remembers the icon's tray position after the user
 // drags it once. Do not change this — a new GUID = the position is forgotten.
@@ -64,9 +61,8 @@ const ID_QUIT: usize = 1002;
 const ID_TRAY_VISIBILITY: usize = 1003;
 const TRAY_UID: u32 = 1;
 
+use std::sync::atomic::AtomicBool;
 static SETTINGS_OPEN: AtomicBool = AtomicBool::new(false);
-// Show the "how to pin" balloon tip only once per process lifetime.
-static BALLOON_SHOWN: AtomicBool = AtomicBool::new(false);
 
 // The icon handle and host window are stashed so the WndProc can re-add the
 // notification-area icon when Explorer broadcasts TaskbarCreated (at login the
@@ -285,41 +281,7 @@ unsafe fn add_icon(hwnd: HWND) -> bool {
     ver.u_version = NOTIFYICON_VERSION_4;
     Shell_NotifyIconW(NIM_SETVERSION, &mut ver);
 
-    // On the very first startup show a balloon tip explaining how to pin the icon.
-    // Windows 11 22H2+ removed tray-icon dragging; the only way to make the icon
-    // permanently visible is Settings > Personalization > Taskbar > Other system
-    // tray icons, or right-clicking this icon and choosing "Tray visibility".
-    if !BALLOON_SHOWN.swap(true, Ordering::SeqCst) {
-        let mut b: NotifyIconData = mem::zeroed();
-        b.cb_size = mem::size_of::<NotifyIconData>() as u32;
-        b.hwnd = hwnd;
-        b.uid = TRAY_UID;
-        b.u_flags = NIF_INFO | NIF_GUID;
-        b.guid_item = CINDERSHIFT_GUID;
-        b.dw_info_flags = NIIF_INFO;
-        encode_utf16(
-            "Cindershift",
-            &mut b.sz_info_title,
-        );
-        encode_utf16(
-            "Running in the system tray. Right-click the icon and choose \
-             \"Tray visibility\" to pin it permanently.",
-            &mut b.sz_info,
-        );
-        Shell_NotifyIconW(NIM_MODIFY, &mut b);
-    }
-
     true
-}
-
-fn encode_utf16(s: &str, buf: &mut [u16]) {
-    let max = buf.len() - 1;
-    for (i, c) in s.encode_utf16().enumerate() {
-        if i >= max {
-            break;
-        }
-        buf[i] = c;
-    }
 }
 
 impl Drop for Tray {

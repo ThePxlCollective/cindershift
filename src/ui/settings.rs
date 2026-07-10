@@ -42,7 +42,8 @@ const WM_XBUTTONDOWN: u32 = 0x020B;
 const WM_NCLBUTTONDOWN: u32 = 0x00A1;
 const WM_KEYDOWN: u32 = 0x0100;
 const WM_TIMER: u32 = 0x0113;
-const SYNC_TIMER: usize = 1; // polls the runtime so the card follows the hotkeys
+const SYNC_TIMER: usize = 1;    // polls the runtime so the card follows the hotkeys
+const PREVIEW_TIMER: usize = 2; // throttles SetDeviceGammaRamp calls while dragging
 
 // Virtual-key codes used while capturing a binding.
 const VK_SHIFT: i32 = 0x10;
@@ -559,7 +560,11 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             0
         }
         WM_TIMER => {
-            on_timer(hwnd);
+            match wp {
+                SYNC_TIMER => on_timer(hwnd),
+                PREVIEW_TIMER => push_preview(hwnd),
+                _ => {}
+            }
             0
         }
         WM_CLOSE => {
@@ -643,6 +648,7 @@ unsafe fn on_create(hwnd: HWND, lp: LPARAM) -> LRESULT {
 unsafe fn on_destroy(hwnd: HWND) -> LRESULT {
     crate::runtime::set_settings_open(false);
     KillTimer(hwnd, SYNC_TIMER);
+    KillTimer(hwnd, PREVIEW_TIMER);
     let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut State;
     if !ptr.is_null() {
         let state = Box::from_raw(ptr);
@@ -862,6 +868,7 @@ unsafe fn on_lbutton_down(hwnd: HWND, lp: LPARAM) {
             state.drag = HIT_WARMTH;
             SetCapture(hwnd);
             state.warmth = value_from_x(x, WARMTH_MIN, WARMTH_MAX);
+            SetTimer(hwnd, PREVIEW_TIMER, 16, std::ptr::null());
             push_preview(hwnd);
             repaint(hwnd);
         }
@@ -869,6 +876,7 @@ unsafe fn on_lbutton_down(hwnd: HWND, lp: LPARAM) {
             state.drag = HIT_BRIGHT;
             SetCapture(hwnd);
             state.bright = value_from_x(x, BRIGHT_MIN, BRIGHT_MAX);
+            SetTimer(hwnd, PREVIEW_TIMER, 16, std::ptr::null());
             push_preview(hwnd);
             repaint(hwnd);
         }
@@ -1156,11 +1164,9 @@ unsafe fn on_mouse_move(hwnd: HWND, lp: LPARAM) {
 
     if state.drag == HIT_WARMTH {
         state.warmth = value_from_x(x, WARMTH_MIN, WARMTH_MAX);
-        push_preview(hwnd);
         repaint(hwnd);
     } else if state.drag == HIT_BRIGHT {
         state.bright = value_from_x(x, BRIGHT_MIN, BRIGHT_MAX);
-        push_preview(hwnd);
         repaint(hwnd);
     } else {
         let h = match state.page {
@@ -1183,6 +1189,8 @@ unsafe fn on_lbutton_up(hwnd: HWND) {
     let state = &mut *ptr;
     if state.drag != HIT_NONE {
         state.drag = HIT_NONE;
+        KillTimer(hwnd, PREVIEW_TIMER);
+        push_preview(hwnd);
         ReleaseCapture();
     }
 }
