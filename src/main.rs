@@ -10,6 +10,7 @@
 //!   reset          force the screen and cursor back to normal
 
 #![allow(dead_code)]
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 mod autostart;
 mod color;
