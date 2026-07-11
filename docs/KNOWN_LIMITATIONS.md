@@ -4,18 +4,20 @@ These are documented, accepted limitations — not bugs. Each has a rationale.
 
 ## Platform
 
-### macOS: not implemented
+### macOS: experimental and unverified
 
-The macOS display backend (`src/display/macos.rs`) is a stub that compiles but
-does nothing at runtime. The full implementation (CoreGraphics gamma, Magnification
-equivalent, NSStatusItem, CGEventTap, AppKit/SwiftUI settings) is planned for
-Milestone 7.
+The macOS backend (`src/display/macos.rs` and the macOS arms of `runtime.rs` /
+`platform.rs`) contains real code but has **never been run on real macOS
+hardware**, so nothing there is trusted or supported. Red modes are not
+implemented off Windows (they depend on the Windows Magnification transform).
+Menu-bar interaction and hotkeys are incomplete. Not for release.
 
-### Linux: not implemented
+### Linux: experimental and unverified
 
-The Linux display backend (`src/display/linux.rs`) is a stub that compiles but
-does nothing at runtime. The X11 implementation (XRandR gamma, SNI tray,
-XGrabKey hotkeys, GTK4 settings) is planned for Milestone 8.
+The Linux backend (`src/display/linux.rs` and the Linux arms of `runtime.rs` /
+`platform.rs`) contains real code but has **never been run on real Linux
+hardware**, so nothing there is trusted or supported. Red modes are not
+implemented off Windows. Not for release.
 
 ### Linux + Wayland: no uniform gamma control
 
@@ -32,16 +34,13 @@ protocol exists.
 
 ## Features
 
-### Location-based scheduling: not wired
+### Location lookup requires the network (place/postal only)
 
-The `Config` struct has a `location: Option<Location>` field, but it is always
-`None`. The Day cycle mode uses fixed clock times rather than real sunrise/sunset.
-Location-based scheduling is planned for Milestone 2.
-
-### Mouse-button bindings: not implemented
-
-The settings bindings panel captures keyboard combos only. Global mouse-button
-bindings (via WH_MOUSE_LL) are planned for Milestone 5.
+Resolving a *place name or postal code* needs a network connection, because it
+queries OpenStreetMap Nominatim. This is opt-in and disclosed, and there is a
+fully-offline alternative: type `lat, lon` directly. With no internet and no
+coordinates, Day cycle falls back to fixed clock times. This is by design, not a
+bug (see D-013 in DECISION_LOG.md and `docs/PRIVACY.md`).
 
 ### Custom day-curve editor: not implemented
 
@@ -49,10 +48,11 @@ The `Curve` type supports multi-point drag editing and `add_point`/`remove_point
 but there is no UI for it. "Day cycle" always uses the built-in default curve.
 A curve editor is planned but not yet scheduled.
 
-### Transition overlay/animation: not implemented
+### Transition overlay/animation: removed
 
-Sunrise/sunset overlay animations are planned for Milestone 4. The toggle for
-enabling/disabling animations will be added in Milestone 3.
+Sunrise/sunset overlay animations were cut. Cindershift runs silently with no
+animation system; `src/overlay.rs` is an inert no-op kept only so the runtime
+call site stays simple.
 
 ## Windows-specific
 
@@ -65,8 +65,11 @@ requested on all hardware. This is a Windows driver behavior, not a Cindershift 
 ### Magnification API availability
 
 The red mode color transform uses `Magnification.dll`, loaded at runtime. If the
-DLL is not present (unusual but possible on stripped-down systems), red modes
-silently do nothing. The app logs "Magnification runtime ready: false" in that case.
+DLL is not present or fails to initialize (unusual but possible on stripped-down
+systems), red modes cannot take effect. As of v0.3.4 the Settings window shows
+"Unavailable on this PC" beside the red-mode swatches and ignores clicks, and the
+runtime logs the failure, rather than recoloring only the cursor and implying the
+screen changed.
 
 ### Multi-monitor red modes
 

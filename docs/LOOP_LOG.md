@@ -4,6 +4,83 @@ One entry per engineering session. Most recent at the top.
 
 ---
 
+## Session 2 — 2026-07-10 — v0.3.4 Windows corrective release
+
+### State before this session
+
+- Version 0.3.3. Docs stale (PROJECT_STATE said v0.1.0). Two rival platform
+  matrices (root + docs) with contradictory macOS/Linux claims. PRIVACY.md
+  falsely claimed "never touches the internet" while `geocode.rs` called
+  Nominatim. `cindershift settings` opened Settings standalone with no
+  restoration owner. Handwritten JSON parsing. No config validation or atomic
+  writes. Synchronous geocode on the UI thread. Silent hotkey/red-mode failures.
+
+### Environment note (blocker resolved)
+
+- The `-gnu` toolchain could not link: `ring` (via ureq's default rustls) needs
+  gcc, and `windows-sys` import libs need `dlltool` + an assembler, neither
+  present. Resolved by (a) switching ureq to `native-tls` only + adding
+  `serde_json` (D-014), and (b) installing a full MinGW-w64 (WinLibs) on PATH for
+  linking. All gates now run locally.
+
+### Changes (v0.3.4)
+
+- **Privacy honesty:** rewrote PRIVACY.md, README, AUDIT, DECISION_LOG, ROADMAP,
+  RELEASE_CRITERIA, PLATFORM_MATRIX, PROJECT_STATE, CHANGELOG to one truthful
+  claim. Removed the duplicate root PLATFORM_MATRIX.md.
+- **Geocode:** typed `serde_json` model, bounded query, timeout, validated
+  coordinates, richer errors; pure `parse_places` unit-tested. Worker thread
+  posts an owned result to the settings window (no UI-thread block).
+- **Location UX:** always-offer "Skip location"; offline manual `lat, lon` path;
+  disclosure beside the action; no auto-requests.
+- **Settings safety:** `cindershift settings` routes through the runtime/open
+  path so a baseline owner always restores the screen.
+- **Config:** validation (finite/bounds), atomic `MoveFileExW` writes, corrupt
+  files preserved as `config.invalid.toml` and reported.
+- **Feedback:** duplicate-binding detection, `RegisterHotKey` failure flags,
+  mouse-capture suppression, red-modes-unavailable notice.
+- **Cleanup:** removed broad `#![allow(dead_code)]`; narrow justified allows.
+  Added `cargo xtask doc-check` release-doc validator.
+
+### Validation run
+
+```
+cargo fmt --check                         → PASS
+cargo clippy --workspace --all-targets    → PASS (0 warnings)
+cargo test --workspace                    → 56 passed, 1 ignored; xtask 10 passed
+cargo build --release --workspace         → PASS (binary ~1.06 MB)
+cargo run -p xtask -- doc-check           → PASS
+```
+
+Tests grew from 34 → 57 (`#[test]` count). Ignored: `red_flip` (takes the display).
+
+### Manual validation (completed on real Windows hardware)
+
+All 11 manual checks PASS: settings safety (Cancel/close restore), saved-settings
+persistence, Restore vs Quit, offline onboarding (Skip location), online location
+(disclosure, lookup-only-on-Set, responsive, manual coords, Enter-to-submit), red
+modes + cursor, duplicate-binding feedback, mouse-capture suppression, tray
+recovery after Explorer restart, autostart add/remove, and dual monitors.
+
+Two defects surfaced during manual testing and were fixed in this release:
+1. **HTTPS lookup never connected** — `ureq` with `default-features = false` had no
+   TLS backend wired, so every place/postal lookup failed with `RequestFailed`.
+   Fixed by building the agent with an explicit `native-tls` connector (added
+   `native-tls` as a direct dep). Verified live. See D-014.
+2. **Enter did not submit the location field** (it beeped). Fixed by subclassing
+   the location EDIT control to submit on Enter (WM_APP_LOC_SUBMIT).
+
+Not a defect (working as designed): a bare "London" resolves to London, KY via the
+US country-hint scoping (type "London, UK" to disambiguate). Pre-existing cosmetic
+issue noted for later: `cindershift location status` prints `°E` for negative
+longitudes; untouched, out of scope.
+
+### Blocked / not done here
+
+- macOS/Linux remain experimental and unverified (out of scope; no hardware).
+
+---
+
 ## Session 1 — 2026-07-08 — Milestone 0: Harness Foundation
 
 ### State before this session

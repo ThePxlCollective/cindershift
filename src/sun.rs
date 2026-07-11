@@ -23,9 +23,13 @@ pub struct SunTimes {
     pub sunrise_utc: Option<f64>,
     /// Hours past UTC midnight. `None` when the sun stays up or down all day.
     pub sunset_utc: Option<f64>,
-    /// Sun above the horizon the entire day (midnight sun).
+    /// Sun above the horizon the entire day (midnight sun). Part of the computed
+    /// result; not read by the current scheduler, which treats a missing
+    /// sunrise/sunset by falling back to the fixed-clock curve.
+    #[allow(dead_code)]
     pub polar_day: bool,
-    /// Sun below the horizon the entire day (polar night).
+    /// Sun below the horizon the entire day (polar night). See `polar_day`.
+    #[allow(dead_code)]
     pub polar_night: bool,
 }
 

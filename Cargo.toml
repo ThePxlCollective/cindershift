@@ -4,7 +4,7 @@ resolver = "2"
 
 [package]
 name = "cindershift"
-version = "0.3.3"
+version = "0.3.4"
 edition = "2021"
 description = "A true red light and circadian screen tool that shifts warmth and brightness through the day."
 license = "MIT"
@@ -13,7 +13,15 @@ license = "MIT"
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 # Lightweight HTTP client for city geocoding (Nominatim/OpenStreetMap).
-ureq = { version = "2", features = ["native-tls"] }
+# default-features disabled to drop the rustls/ring stack (which needs a C
+# compiler to build) and use only native-tls — Windows schannel — for HTTPS.
+# With default features off, ureq does not auto-wire a TLS backend, so the agent
+# is built with an explicit native-tls connector (see geocode.rs).
+ureq = { version = "2", default-features = false, features = ["native-tls", "gzip"] }
+# The TLS connector handed to ureq (Windows schannel under the hood).
+native-tls = "0.2"
+# Typed parsing of the Nominatim JSON response.
+serde_json = "1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # GTK3 for settings window and tray icon on Linux.

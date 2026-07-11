@@ -1,12 +1,15 @@
 # Cindershift — Project Audit
 
 A snapshot of the project for an outside reviewer: what it is, why it exists, how
-it is built, where it stands, and what is left. Written 2026-07-08.
+it is built, where it stands, and what is left. First written 2026-07-08; updated
+2026-07-10 for v0.3.4. For the live current state, see `docs/PROJECT_STATE.md`
+(canonical).
 
 - Repo: `github.com/ThePxlCollective/cindershift` (private)
-- Language: Rust 2021, GNU toolchain (`stable-x86_64-pc-windows-gnu`)
-- Dependencies: `serde` + `toml` only. No UI framework, no runtime, no Electron.
-- Latest release: `v0.1.0` (Windows), prebuilt exe attached to the GitHub release.
+- Language: Rust 2021, GNU toolchain (`stable-x86_64-pc-windows-gnu`, MinGW-w64 for linking)
+- Dependencies: `serde`, `toml`, `ureq` (native-tls only) and `serde_json` for the
+  optional location lookup; `gtk` on Linux only. No UI framework, no Electron.
+- Latest version: `v0.3.4` (Windows). Windows is the only supported platform.
 - Binary: ~2 MB. Memory: ~3.6 MB private working set. CPU: ~0% at idle.
 
 ---
@@ -64,8 +67,9 @@ which Windows does not clamp) and to be portable.
 - **A custom-painted settings window** with the app's own look (see §4).
 - **System tray** icon, autostart at login, single small config file.
 
-Platform status: **Windows is feature-complete.** macOS and Linux are stubs that
-compile and do nothing (`display/macos.rs`, `display/linux.rs`).
+Platform status: **Windows is the only supported platform.** macOS and Linux are
+experimental and unverified — some backend code exists but has never run on real
+hardware (see `docs/PLATFORM_MATRIX.md`).
 
 ---
 
@@ -164,8 +168,10 @@ so hotkey changes show live in the open window.
 - `bindings`: a list of `{action, ctrl, alt, shift, vk}`. Absent means "use
   defaults" (Ctrl+Alt+R / Up / Down).
 
-The system clock provides local time (no location, nothing leaves the machine).
-`location` exists in the struct but is always `None` today.
+The system clock provides local time. `location` is optional: set by fully-offline
+manual `lat, lon` entry, or by an opt-in OpenStreetMap/Nominatim lookup that runs
+only on an explicit button press (see `docs/PRIVACY.md`). When set, Day cycle
+anchors to that place's real sunrise/sunset; otherwise it uses fixed clock times.
 
 ---
 
@@ -186,17 +192,17 @@ The system clock provides local time (no location, nothing leaves the machine).
 
 ## 7. Known gaps and roadmap
 
-Approved / planned, roughly in priority order:
+Done since the original snapshot:
 
-1. **Location-based sun scheduling.** Approved, not built. Design decided:
-   **private manual entry** — the user types a city or coordinates in settings, and
-   sunrise/sunset are computed *locally* with an astronomical formula, no network,
-   nothing leaving the machine (explicitly not IP-geo or the OS location API, to keep
-   a clear "we don't track you" stance). The daily curve would anchor to real
-   sunrise/sunset instead of fixed clock times when a location is set.
-2. **Mouse-button bindings.** The binding model already allows it; needs a low-level
-   mouse hook (WH_MOUSE_LL). Keyboard-first was shipped to avoid that complexity.
-3. **macOS port.** `display/macos.rs` is a stub. Needs CoreGraphics gamma
+- **Location-based sun scheduling — shipped.** Manual `lat, lon` entry is fully
+  offline; an opt-in Nominatim lookup resolves a place/postal code only on an
+  explicit button press (disclosed in the UI). Day cycle anchors to real
+  sunrise/sunset when a location is set.
+- **Mouse-button bindings — shipped.** Middle/X1/X2 via `WH_MOUSE_LL`.
+
+Still approved / planned, roughly in priority order:
+
+1. **macOS port.** `display/macos.rs` is a stub. Needs CoreGraphics gamma
    (`CGSetDisplayTransferByTable`), a color-transform red mode, an NSStatusItem tray,
    an AppKit settings UI, and Carbon/CGEventTap hotkeys. Roughly 2–3 weeks.
 4. **Linux port.** `display/linux.rs` is a stub. X11 via XRandR gamma (like Redshift)
@@ -205,9 +211,9 @@ Approved / planned, roughly in priority order:
    curve; the `Curve` type already supports multi-point editing, but there is no UI.
 6. **Code signing** for distribution (unsigned builds trip SmartScreen).
 
-Two README lines currently overstate the app: it mentions setting a "location" and
-binding "mouse buttons," neither of which is wired up yet (location is clock-based;
-bindings are keyboard-only). Worth reconciling before any wide release.
+(Historical note: the original snapshot flagged two README overclaims — "location"
+and "mouse buttons." Both features are now implemented, and the README/privacy
+docs were reconciled to one truthful claim in v0.3.4.)
 
 ---
 
@@ -217,7 +223,7 @@ bindings are keyboard-only). Worth reconciling before any wide release.
 cargo build --release
 ./target/release/cindershift install    # copy to %LOCALAPPDATA% + enable autostart
 ./target/release/cindershift            # run now (tray + hotkeys + daily cycle)
-./target/release/cindershift settings   # open the settings window standalone
+./target/release/cindershift settings   # start the runtime (if needed) and open Settings
 ./target/release/cindershift reset      # force screen + cursor back to normal
 ```
 

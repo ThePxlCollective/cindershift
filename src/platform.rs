@@ -11,6 +11,11 @@ use crate::hotkeys::{Action, Bindings};
 // how to implement it on a new platform.
 
 /// Controls the system-tray or menu-bar icon for the lifetime of the running app.
+///
+/// A marker trait kept for cross-platform adapter symmetry; each platform's tray
+/// type implements it. The Windows runtime holds the tray directly for its RAII
+/// lifetime rather than dispatching through the trait.
+#[allow(dead_code)]
 pub trait TrayAdapter {}
 
 /// Registers and unregisters global hotkeys for key-triggered actions.
@@ -34,6 +39,11 @@ pub trait AutostartAdapter {
 
 /// Shows an animated transition overlay when the schedule makes a large warmth
 /// shift (e.g. sunrise or sunset).
+///
+/// Overlay animations were removed; this trait and its per-platform impls are
+/// retained as inert scaffolding for cross-platform symmetry. The runtime calls
+/// `overlay::maybe_show_transition` (a no-op) directly.
+#[allow(dead_code)]
 pub trait OverlayAdapter {
     fn maybe_show(&self, config: &Config, warmth_delta: f32);
 }
@@ -81,6 +91,7 @@ mod windows_impl {
 
     // -- Overlay ----------------------------------------------------------
 
+    #[allow(dead_code)] // inert overlay scaffolding; see OverlayAdapter
     pub struct WindowsOverlay;
 
     impl OverlayAdapter for WindowsOverlay {
@@ -91,7 +102,9 @@ mod windows_impl {
 
     // -- Tray -------------------------------------------------------------
 
-    pub struct WindowsTray(crate::tray::Tray);
+    // The inner Tray is held only for its RAII lifetime: dropping WindowsTray
+    // removes the notification-area icon. The field is never read directly.
+    pub struct WindowsTray(#[allow(dead_code)] crate::tray::Tray);
 
     impl TrayAdapter for WindowsTray {}
 
@@ -114,34 +127,51 @@ mod windows_impl {
 
     pub struct WindowsHotkeys {
         registered: Vec<(i32, Action)>,
+        /// Key-bound actions whose `RegisterHotKey` did not succeed — either a
+        /// duplicate of another Cindershift binding, or a combo the OS refused
+        /// (already owned by another app). Surfaced by the runtime and Settings.
+        failed: Vec<Action>,
     }
 
     impl WindowsHotkeys {
         pub fn new() -> Self {
             WindowsHotkeys {
                 registered: Vec::new(),
+                failed: Vec::new(),
             }
+        }
+
+        /// The key-bound actions that could not be registered on the last
+        /// `register` call.
+        pub fn failures(&self) -> &[Action] {
+            &self.failed
         }
     }
 
     impl HotkeyAdapter for WindowsHotkeys {
         fn register(&mut self, bindings: &Bindings) {
+            self.failed.clear();
+            // Track combos we have already claimed so a duplicate binding inside
+            // Cindershift is caught here rather than silently losing the second
+            // one to the OS (RegisterHotKey refuses the same combo twice).
+            let mut claimed: Vec<(u32, u32)> = Vec::new();
             for (offset, (action, trigger)) in bindings.entries().iter().enumerate() {
                 let Trigger::Key(combo) = trigger else {
                     continue; // mouse bindings are handled by the low-level hook
                 };
+                let key = (combo.register_modifiers(), combo.vk);
+                if claimed.contains(&key) {
+                    self.failed.push(*action); // duplicate of an earlier binding
+                    continue;
+                }
                 let id = BIND_ID_BASE + offset as i32;
                 // SAFETY: registering a global hotkey against the calling thread.
-                let ok = unsafe {
-                    RegisterHotKey(
-                        std::ptr::null_mut(),
-                        id,
-                        combo.register_modifiers(),
-                        combo.vk,
-                    )
-                };
+                let ok = unsafe { RegisterHotKey(std::ptr::null_mut(), id, key.0, combo.vk) };
                 if ok != 0 {
+                    claimed.push(key);
                     self.registered.push((id, *action));
+                } else {
+                    self.failed.push(*action);
                 }
             }
         }

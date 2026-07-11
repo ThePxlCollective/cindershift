@@ -32,6 +32,14 @@ pub trait Display {
     /// Put the screen back exactly to the captured baseline right now and clear any
     /// red mode, for the "Restore original screen" action. Default: no-op.
     fn restore_original(&mut self) {}
+    /// Whether the on-demand red modes can actually take effect on this machine.
+    /// False when the platform's color-transform facility is missing (e.g.
+    /// `Magnification.dll` failed to load or initialize on Windows), so the UI can
+    /// say red modes are unavailable instead of pretending they worked. Default:
+    /// true, for platforms with no such dependency.
+    fn red_modes_available(&self) -> bool {
+        true
+    }
 }
 
 /// Hand back the display driver for whatever operating system we are on, ready

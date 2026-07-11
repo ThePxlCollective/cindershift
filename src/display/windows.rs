@@ -203,6 +203,18 @@ impl Display for WindowsDisplay {
     }
 
     fn set_red_mode(&mut self, mode: RedMode) {
+        // Without the Magnification runtime the color transform cannot be applied.
+        // Do nothing rather than recolor only the cursor, which would imply the
+        // screen went red when it did not. The UI reads `red_modes_available` to
+        // tell the user instead.
+        if !self.ready {
+            if mode != RedMode::Off {
+                eprintln!(
+                    "Cindershift: red modes are unavailable (Magnification did not initialize)."
+                );
+            }
+            return;
+        }
         self.red_mode = mode;
         let effect = match mode {
             RedMode::Off => identity(),
@@ -215,6 +227,10 @@ impl Display for WindowsDisplay {
         if mode != RedMode::Off {
             SCREEN_MODIFIED.store(true, Ordering::SeqCst);
         }
+    }
+
+    fn red_modes_available(&self) -> bool {
+        self.ready
     }
 
     fn capture_baseline(&mut self) {

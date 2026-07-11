@@ -9,7 +9,6 @@
 //!   autostart ...  turn launch-at-login on, off, or show its status
 //!   reset          force the screen and cursor back to normal
 
-#![allow(dead_code)]
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 mod autostart;
@@ -217,8 +216,13 @@ fn pin_to_taskbar(exe_path: &str) {
     run_powershell_hidden(&script);
 }
 
+/// `cindershift settings` — open the Settings window. Routed through the same
+/// single-instance/runtime path as `open` so Settings is never shown without a
+/// running instance that owns the display baseline and can restore it. Opening
+/// Settings directly here would drive a live preview with no owner to put the
+/// screen back on Cancel/close, which is exactly the bug this avoids.
 fn settings_command() {
-    ui::settings::open();
+    open_command();
 }
 
 /// Copy this binary to %LOCALAPPDATA%\Cindershift\ and register it for autostart.

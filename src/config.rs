@@ -108,7 +108,9 @@ struct ConfigFile {
     tutorial_seen: bool,
     #[serde(default)]
     engaged: bool,
-    // Legacy field — ignored on load, never written.
+    // Legacy field — ignored on load, never written. Kept so a config written by
+    // an older version still deserializes instead of failing the whole load.
+    #[allow(dead_code)]
     #[serde(default, skip_serializing)]
     animations: Option<bool>,
 }
@@ -128,24 +130,80 @@ struct BindingRow {
     mouse: Option<String>,
 }
 
+// ── Validation bounds ─────────────────────────────────────────────────────────
+
+/// The Kelvin range Cindershift accepts, matching the runtime's warmth clamp.
+const KELVIN_MIN: f32 = 1000.0;
+const KELVIN_MAX: f32 = 10000.0;
+
+fn valid_hour(h: f32) -> bool {
+    h.is_finite() && (0.0..=24.0).contains(&h)
+}
+fn valid_kelvin(k: f32) -> bool {
+    k.is_finite() && (KELVIN_MIN..=KELVIN_MAX).contains(&k)
+}
+fn valid_bright(b: f32) -> bool {
+    b.is_finite() && (0.0..=1.0).contains(&b)
+}
+
+/// Why a config file could not be turned into a valid `Config`. Kept specific so
+/// a malformed file can be reported (and preserved) rather than silently ignored.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ConfigError {
+    /// The text was not valid TOML in the shape we expect.
+    Parse,
+    /// The TOML parsed but a value was out of range or not finite.
+    Invalid(&'static str),
+}
+
 // ── Config impl ───────────────────────────────────────────────────────────────
 
 impl Config {
+    /// Load the saved config, or a safe default when there is none. A file that
+    /// exists but is corrupt or out of range is never silently discarded: it is
+    /// copied aside for diagnosis and reported, and the default is used so the app
+    /// still starts. See [`Config::preserve_broken`].
     pub fn load() -> Self {
-        Self::try_load().unwrap_or_default()
-    }
-
-    fn try_load() -> Option<Self> {
-        let text = std::fs::read_to_string(config_path()?).ok()?;
-        Self::from_toml_str(&text)
-    }
-
-    fn from_toml_str(text: &str) -> Option<Self> {
-        let file: ConfigFile = toml::from_str(text).ok()?;
-        if file.warmth.is_empty() || file.brightness.is_empty() {
-            return None;
+        let Some(path) = config_path() else {
+            return Self::default();
+        };
+        match std::fs::read_to_string(&path) {
+            // No file yet — first run.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::default(),
+            Err(e) => {
+                eprintln!("Cindershift: could not read config ({e}); using defaults.");
+                Self::default()
+            }
+            Ok(text) => match Self::from_toml_str(&text) {
+                Ok(config) => config,
+                Err(err) => {
+                    Self::preserve_broken(&path, &err);
+                    Self::default()
+                }
+            },
         }
-        let bindings = parse_bindings(file.bindings);
+    }
+
+    /// Parse and validate a config from TOML text. Rejects non-finite numbers and
+    /// out-of-range hours, brightness, Kelvin, and coordinates rather than letting
+    /// them reach a `Curve` or the runtime's location state.
+    fn from_toml_str(text: &str) -> Result<Self, ConfigError> {
+        let file: ConfigFile = toml::from_str(text).map_err(|_| ConfigError::Parse)?;
+        if file.warmth.is_empty() || file.brightness.is_empty() {
+            return Err(ConfigError::Invalid(
+                "a warmth or brightness curve is empty",
+            ));
+        }
+        for p in &file.warmth {
+            if !valid_hour(p[0]) || !valid_kelvin(p[1]) {
+                return Err(ConfigError::Invalid("a warmth point is out of range"));
+            }
+        }
+        for p in &file.brightness {
+            if !valid_hour(p[0]) || !valid_bright(p[1]) {
+                return Err(ConfigError::Invalid("a brightness point is out of range"));
+            }
+        }
         let const_warmth = file.const_warmth.unwrap_or_else(|| {
             if file.warmth.len() == 1 {
                 file.warmth[0][1]
@@ -160,37 +218,89 @@ impl Config {
                 0.8
             }
         });
+        if !valid_kelvin(const_warmth) {
+            return Err(ConfigError::Invalid("const_warmth is out of range"));
+        }
+        if !valid_bright(const_bright) {
+            return Err(ConfigError::Invalid("const_bright is out of range"));
+        }
         let location = match (file.lat, file.lon) {
-            (Some(lat), Some(lon)) => Some(Location {
-                latitude: lat,
-                longitude: lon,
-                city_name: file.city,
-            }),
+            (Some(lat), Some(lon)) => {
+                if !crate::geocode::valid_coords(lat, lon) {
+                    return Err(ConfigError::Invalid(
+                        "location coordinates are out of range",
+                    ));
+                }
+                Some(Location {
+                    latitude: lat,
+                    longitude: lon,
+                    city_name: file.city,
+                })
+            }
             _ => None,
         };
-        Some(Config {
+        Ok(Config {
             location,
             warmth: Curve::new(file.warmth.iter().map(|p| (p[0], p[1])).collect()),
             brightness: Curve::new(file.brightness.iter().map(|p| (p[0], p[1])).collect()),
             const_warmth,
             const_bright,
-            bindings,
+            bindings: parse_bindings(file.bindings),
             tutorial_seen: file.tutorial_seen,
             engaged: file.engaged,
         })
     }
 
-    pub fn save(&self) -> bool {
-        let Some(path) = config_path() else {
-            return false;
-        };
-        let Some(text) = self.to_toml_str() else {
-            return false;
-        };
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
+    /// Copy a corrupt config aside so it is retained for diagnosis instead of
+    /// being overwritten by the next save, and report what was wrong.
+    fn preserve_broken(path: &std::path::Path, err: &ConfigError) {
+        let backup = path.with_extension("invalid.toml");
+        match std::fs::copy(path, &backup) {
+            Ok(_) => eprintln!(
+                "Cindershift: config is invalid ({err:?}); kept a copy at {} and using defaults.",
+                backup.display()
+            ),
+            Err(e) => eprintln!(
+                "Cindershift: config is invalid ({err:?}) and could not be backed up ({e}); using defaults."
+            ),
         }
-        std::fs::write(path, text).is_ok()
+    }
+
+    /// Save the config atomically: write to a temporary file in the same directory
+    /// and replace the target in one step, so a crash mid-write can never leave a
+    /// half-written config. Returns whether the save succeeded; failures are logged.
+    pub fn save(&self) -> bool {
+        match self.save_result() {
+            Ok(()) => true,
+            Err(e) => {
+                eprintln!("Cindershift: could not save config: {e}");
+                false
+            }
+        }
+    }
+
+    fn save_result(&self) -> std::io::Result<()> {
+        let path =
+            config_path().ok_or_else(|| std::io::Error::other("no config directory available"))?;
+        let text = self
+            .to_toml_str()
+            .ok_or_else(|| std::io::Error::other("config could not be serialized"))?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        // Write to a sibling temp file first. Using the same directory guarantees
+        // the final replace is a rename within one volume (never a cross-device
+        // copy), which is what makes it atomic.
+        let tmp = path.with_extension("toml.tmp");
+        if let Err(e) = std::fs::write(&tmp, text) {
+            let _ = std::fs::remove_file(&tmp); // don't leave a partial temp behind
+            return Err(e);
+        }
+        if let Err(e) = replace_atomic(&tmp, &path) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+        Ok(())
     }
 
     fn to_toml_str(&self) -> Option<String> {
@@ -271,6 +381,49 @@ fn parse_bindings(rows: Option<Vec<BindingRow>>) -> Bindings {
         b.set(action, trigger);
     }
     b
+}
+
+/// Atomically replace `to` with `from` (both in the same directory). On Windows
+/// `std::fs::rename` fails when the destination exists, so use `MoveFileExW` with
+/// `MOVEFILE_REPLACE_EXISTING`, which replaces in a single step. On other
+/// platforms a same-directory `rename` is already atomic.
+#[cfg(target_os = "windows")]
+fn replace_atomic(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
+    }
+    const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
+    const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
+
+    let wide = |p: &std::path::Path| {
+        p.as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect::<Vec<u16>>()
+    };
+    let (f, t) = (wide(from), wide(to));
+    // SAFETY: both pointers are to null-terminated wide strings kept alive for the
+    // call; MoveFileExW reads them and returns nonzero on success.
+    let ok = unsafe {
+        MoveFileExW(
+            f.as_ptr(),
+            t.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    };
+    if ok != 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn replace_atomic(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    std::fs::rename(from, to)
 }
 
 /// Platform-appropriate config directory.
@@ -363,9 +516,12 @@ mod tests {
     }
 
     #[test]
-    fn empty_warmth_curve_returns_none() {
+    fn empty_warmth_curve_is_invalid() {
         let text = "warmth = []\nbrightness = [[0.0, 1.0]]\n";
-        assert!(Config::from_toml_str(text).is_none());
+        assert!(matches!(
+            Config::from_toml_str(text),
+            Err(ConfigError::Invalid(_))
+        ));
     }
 
     #[test]
@@ -374,5 +530,146 @@ mod tests {
         let config = Config::from_toml_str(text).expect("valid");
         assert!((config.const_warmth - 3000.0).abs() < 0.001);
         assert!((config.const_bright - 0.5).abs() < 0.001);
+    }
+
+    #[test]
+    fn garbage_text_is_a_parse_error() {
+        assert!(matches!(
+            Config::from_toml_str("this is not toml = = ="),
+            Err(ConfigError::Parse)
+        ));
+    }
+
+    #[test]
+    fn nan_and_infinite_values_are_rejected() {
+        let nan = "warmth = [[12.0, nan]]\nbrightness = [[12.0, 0.5]]\n";
+        assert!(matches!(
+            Config::from_toml_str(nan),
+            Err(ConfigError::Invalid(_))
+        ));
+        let inf = "warmth = [[12.0, inf]]\nbrightness = [[12.0, 0.5]]\n";
+        assert!(matches!(
+            Config::from_toml_str(inf),
+            Err(ConfigError::Invalid(_))
+        ));
+    }
+
+    #[test]
+    fn out_of_range_hours_are_rejected() {
+        let text = "warmth = [[25.0, 3000.0]]\nbrightness = [[12.0, 0.5]]\n";
+        assert!(matches!(
+            Config::from_toml_str(text),
+            Err(ConfigError::Invalid(_))
+        ));
+    }
+
+    #[test]
+    fn out_of_range_brightness_is_rejected() {
+        let text = "warmth = [[12.0, 3000.0]]\nbrightness = [[12.0, 1.5]]\n";
+        assert!(matches!(
+            Config::from_toml_str(text),
+            Err(ConfigError::Invalid(_))
+        ));
+    }
+
+    #[test]
+    fn out_of_range_kelvin_is_rejected() {
+        let low = "warmth = [[12.0, 500.0]]\nbrightness = [[12.0, 0.5]]\n";
+        assert!(matches!(
+            Config::from_toml_str(low),
+            Err(ConfigError::Invalid(_))
+        ));
+        let high = "warmth = [[12.0, 50000.0]]\nbrightness = [[12.0, 0.5]]\n";
+        assert!(matches!(
+            Config::from_toml_str(high),
+            Err(ConfigError::Invalid(_))
+        ));
+    }
+
+    #[test]
+    fn out_of_range_coordinates_are_rejected() {
+        let text =
+            "warmth = [[12.0, 3000.0]]\nbrightness = [[12.0, 0.5]]\nlat = 200.0\nlon = 0.0\n";
+        assert!(matches!(
+            Config::from_toml_str(text),
+            Err(ConfigError::Invalid(_))
+        ));
+    }
+
+    #[test]
+    fn valid_coordinates_are_kept() {
+        let text =
+            "warmth = [[12.0, 3000.0]]\nbrightness = [[12.0, 0.5]]\nlat = 51.5\nlon = -0.13\n";
+        let config = Config::from_toml_str(text).expect("valid");
+        let loc = config.location.expect("has a location");
+        assert!((loc.latitude - 51.5).abs() < 0.001);
+        assert!((loc.longitude - -0.13).abs() < 0.001);
+    }
+
+    #[test]
+    fn day_cycle_and_constant_persist_distinctly() {
+        // Day cycle: a multi-point warmth curve. Constant values are stored
+        // separately and must survive the round trip alongside the curve.
+        let (w, b) = default_day_curves();
+        let day = Config {
+            warmth: w,
+            brightness: b,
+            const_warmth: 2700.0,
+            const_bright: 0.5,
+            ..Config::default()
+        };
+        let loaded = Config::from_toml_str(&day.to_toml_str().unwrap()).unwrap();
+        assert!(
+            loaded.warmth.points().len() > 1,
+            "day cycle stays multi-point"
+        );
+        assert!((loaded.const_warmth - 2700.0).abs() < 0.001);
+        assert!((loaded.const_bright - 0.5).abs() < 0.001);
+
+        // Constant: a single-point curve. It must not become a day cycle.
+        let constant = Config {
+            warmth: Curve::new(vec![(0.0, 4200.0)]),
+            brightness: Curve::new(vec![(0.0, 0.6)]),
+            ..Config::default()
+        };
+        let loaded = Config::from_toml_str(&constant.to_toml_str().unwrap()).unwrap();
+        assert_eq!(
+            loaded.warmth.points().len(),
+            1,
+            "constant stays single-point"
+        );
+        assert!((loaded.warmth.points()[0].value - 4200.0).abs() < 0.001);
+    }
+
+    #[test]
+    #[cfg(target_os = "windows")]
+    fn save_then_load_round_trips_on_disk() {
+        // Point the config at a unique temp path and exercise the real atomic
+        // save + load path end to end, including replacing an existing file.
+        let dir = std::env::temp_dir().join(format!("cindershift_test_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("config.toml");
+        std::env::set_var("APPDATA", &dir);
+        // Windows config_path() joins APPDATA/Cindershift/config.toml.
+        let real_path = dir.join("Cindershift").join("config.toml");
+
+        let mut config = Config {
+            const_warmth: 3300.0,
+            engaged: true,
+            ..Config::default()
+        };
+        assert!(config.save(), "first save succeeds");
+        assert!(real_path.exists(), "config file was written");
+
+        // Save again to prove the atomic replace works when the target exists.
+        config.const_warmth = 5100.0;
+        assert!(config.save(), "second save replaces atomically");
+
+        let loaded = Config::load();
+        assert!((loaded.const_warmth - 5100.0).abs() < 0.001);
+        assert!(loaded.engaged);
+
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = path; // silence unused on non-windows shapes
     }
 }

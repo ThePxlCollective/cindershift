@@ -34,13 +34,15 @@ A RED item means "broken, must be fixed."
 ## macOS gates (required for macOS release — NOT yet achieved)
 
 - [ ] All of the above, adapted to macOS (menu bar, AppKit, etc.)
-- [ ] Status: **BLOCKED** — macOS implementation not started
+- [ ] Status: **EXPERIMENTAL / UNVERIFIED** — backend code exists but has never
+      run on real macOS hardware; not for release. Red modes not implemented.
 
 ## Linux gates (required for Linux release — NOT yet achieved)
 
 - [ ] All of the above, adapted to Linux (tray SNI, X11, etc.)
 - [ ] Wayland limitations documented in KNOWN_LIMITATIONS.md
-- [ ] Status: **BLOCKED** — Linux implementation not started
+- [ ] Status: **EXPERIMENTAL / UNVERIFIED** — backend code exists but has never
+      run on real Linux hardware; not for release. Red modes not implemented.
 
 ## Resource gates
 
@@ -51,11 +53,14 @@ A RED item means "broken, must be fixed."
 
 ## Privacy gates
 
-- [ ] No network calls during normal operation (verify with a packet sniffer)
-- [ ] No network calls during location entry / sun scheduling (manual lat/lon only)
+- [ ] No network calls at startup, on a timer, or in the background (packet sniffer)
+- [ ] The only outbound call is the opt-in location lookup, and only on the Set
+      button press: exactly one HTTPS request to `nominatim.openstreetmap.org`
+- [ ] Manual `lat, lon` entry makes zero network calls
 - [ ] No telemetry, analytics, or crash reporting of any kind
 - [ ] Config file contains only what the user deliberately set
-- [ ] README accurately describes the privacy model
+- [ ] README and `docs/PRIVACY.md` describe the lookup truthfully (one claim)
+- [ ] `cargo xtask doc-check` passes
 
 ## Documentation gates
 

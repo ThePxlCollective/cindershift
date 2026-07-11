@@ -3,6 +3,31 @@
 All notable changes to Cindershift, newest first. Dates are when each version
 was released.
 
+## v0.3.4
+
+A Windows correctness pass. No new features, just making the app honest and
+harder to break.
+
+- Setting a location is clearer and more private. You can type coordinates
+  directly and Cindershift stays fully offline. If you type a place name or
+  postal code instead, it tells you right there that pressing Set sends just
+  that text to OpenStreetMap to look up the spot, and it only ever does that
+  when you press the button. The first-run tour now lets you skip location from
+  the start, so you are never pushed online to finish setup. Earlier wording
+  that said nothing ever leaves your machine was wrong when you used the place
+  lookup, and that is fixed.
+- Opening Settings no longer risks leaving your screen tinted. The lookup runs
+  in the background so the window never freezes, and `cindershift settings`
+  starts the app properly first, so Cancel, close, Save, and Quit always put
+  your screen back the way it was.
+- Your settings file is safer. Cindershift checks the numbers make sense before
+  using them, writes the file in a way that cannot be left half-written, and if
+  a file is somehow corrupt it keeps a copy for you instead of quietly wiping it.
+- Better warnings when something cannot work. If two actions grab the same
+  shortcut, or Windows refuses one, Settings now says so. Binding a mouse side
+  button no longer also fires its old action. And if red modes cannot run on
+  your PC, Settings says that plainly instead of only recoloring the cursor.
+
 ## v0.3.3
 
 - Day cycle now tells you what it is doing. The hint under the mode toggle shows

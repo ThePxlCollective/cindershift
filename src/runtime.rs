@@ -6,9 +6,9 @@
 
 #[cfg(target_os = "windows")]
 pub use windows::{
-    current_bright, current_red_mode, current_warmth, request_quit, request_rebind,
-    request_red_mode, request_revert, request_settings_on_start, request_suspend_hotkeys, reset,
-    run, runtime_running, set_settings_open,
+    current_bright, current_red_mode, current_warmth, hotkey_failed_mask, red_modes_available,
+    request_quit, request_rebind, request_red_mode, request_revert, request_settings_on_start,
+    request_suspend_hotkeys, reset, run, runtime_running, set_mouse_capture, set_settings_open,
 };
 
 #[cfg(target_os = "macos")]
@@ -63,6 +63,23 @@ pub fn request_rebind() {}
 /// Pause / resume the cycle tick while settings is open. No-op off Windows.
 #[cfg(not(target_os = "windows"))]
 pub fn set_settings_open(_open: bool) {}
+
+/// Bitmask of actions whose hotkey failed to register. Always 0 off Windows.
+#[cfg(not(target_os = "windows"))]
+pub fn hotkey_failed_mask() -> u32 {
+    0
+}
+
+/// Whether the on-demand red modes can take effect. True off Windows (stubs).
+#[cfg(not(target_os = "windows"))]
+pub fn red_modes_available() -> bool {
+    true
+}
+
+/// Suppress mouse-button action dispatch while a binding is being captured.
+/// No-op off Windows.
+#[cfg(not(target_os = "windows"))]
+pub fn set_mouse_capture(_on: bool) {}
 
 // ---------------------------------------------------------------------------
 // macOS runtime — implemented, not smoke-tested
@@ -496,6 +513,14 @@ mod windows {
     // Set while the settings window is open so the 60s cycle tick does not
     // override the live preview the settings window is already driving.
     static SETTINGS_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    // Bitmask (bit per Action::all() index) of hotkeys that failed to register, so
+    // Settings can flag them. Whether the red modes can actually take effect
+    // (Magnification available). Whether to suppress mouse-button action dispatch
+    // while the bindings panel is capturing a button.
+    static HOTKEY_FAILED: AtomicU32 = AtomicU32::new(0);
+    static RED_AVAILABLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+    static SUPPRESS_MOUSE: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
 
     // Private messages the settings window posts to the run loop. WM_APP is the
     // base for app-defined messages. SET_MODE carries a RedMode index in WPARAM;
@@ -588,6 +613,40 @@ mod windows {
     /// so it cannot race against the live preview while settings is open.
     pub fn set_settings_open(open: bool) {
         SETTINGS_OPEN.store(open, Ordering::SeqCst);
+    }
+
+    /// Bitmask (bit per `Action::all()` index) of hotkeys whose registration
+    /// failed, so the bindings panel can flag them. 0 when all registered.
+    pub fn hotkey_failed_mask() -> u32 {
+        HOTKEY_FAILED.load(Ordering::SeqCst)
+    }
+
+    /// Whether the on-demand red modes can actually take effect (the Magnification
+    /// runtime loaded and initialized). The settings window reads this so it can
+    /// tell the user when red modes are unavailable instead of implying success.
+    pub fn red_modes_available() -> bool {
+        RED_AVAILABLE.load(Ordering::SeqCst)
+    }
+
+    /// Suppress mouse-button action dispatch while the bindings panel captures a
+    /// button, so binding a side button cannot also fire the action it is replacing.
+    pub fn set_mouse_capture(on: bool) {
+        SUPPRESS_MOUSE.store(on, Ordering::SeqCst);
+    }
+
+    /// Record which key-bound actions failed to register, for Settings and logs.
+    fn publish_hotkey_failures(hotkeys: &WindowsHotkeys) {
+        let mut mask = 0u32;
+        for failed in hotkeys.failures() {
+            if let Some(i) = Action::all().iter().position(|a| *a == *failed) {
+                mask |= 1 << i;
+            }
+            eprintln!(
+                "Cindershift: the shortcut for '{}' could not be registered (already in use or a duplicate).",
+                failed.label()
+            );
+        }
+        HOTKEY_FAILED.store(mask, Ordering::SeqCst);
     }
 
     // Quit is a fixed built-in hotkey (Ctrl+Alt+Q), not rebindable.
@@ -728,6 +787,8 @@ mod windows {
         // Remember the screen exactly as the user has it right now, before we
         // touch anything, so quitting restores it precisely (see Display::drop).
         display.capture_baseline();
+        // Publish whether red modes can take effect so Settings can say so plainly.
+        RED_AVAILABLE.store(display.red_modes_available(), Ordering::SeqCst);
         let mut config = Config::load();
         // Quit is a fixed built-in; the action hotkeys come from the user's
         // bindings. SAFETY: registering a global hotkey against this thread's queue.
@@ -741,6 +802,7 @@ mod windows {
         };
         let mut hotkeys = WindowsHotkeys::new();
         hotkeys.register(&config.bindings);
+        publish_hotkey_failures(&hotkeys);
 
         // Running nudges from the brightness and warmth hotkeys, folded into the
         // screen on top of the curve. These are the *same* warmth and brightness
@@ -846,6 +908,7 @@ mod windows {
                     hotkeys.unregister();
                     config = Config::load();
                     hotkeys.register(&config.bindings);
+                    publish_hotkey_failures(&hotkeys);
                     if config.engaged {
                         apply_cycle(&mut display, &config, bright_trim, warm_trim);
                     } else {
@@ -855,7 +918,12 @@ mod windows {
                     }
                 }
                 WM_APP_MOUSE_BUTTON => {
-                    if let Some(btn) = MouseButton::from_code(message.w_param as u32) {
+                    // While the bindings panel is capturing a button, do not fire
+                    // the action currently bound to it — otherwise pressing a side
+                    // button to rebind it would also trigger its old action.
+                    if SUPPRESS_MOUSE.load(Ordering::SeqCst) {
+                        // swallow: capture happens in the settings window itself
+                    } else if let Some(btn) = MouseButton::from_code(message.w_param as u32) {
                         // Find any action bound to this mouse button and fire it.
                         if let Some(&(action, _)) = config
                             .bindings

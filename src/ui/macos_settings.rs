@@ -702,7 +702,7 @@ unsafe fn run_modal_loop(win: Id, content: Id, state: Arc<Mutex<WinState>>) {
             let city = city.trim().to_string();
             if !city.is_empty() && Some(&city) != s.location_city.as_ref() {
                 // Attempt geocode
-                if let Some((lat, lon, display)) = crate::geocode::lookup(&city) {
+                if let Ok((lat, lon, display)) = crate::geocode::lookup(&city) {
                     s.location_lat = Some(lat);
                     s.location_lon = Some(lon);
                     s.location_city = Some(display);

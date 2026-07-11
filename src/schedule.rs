@@ -41,6 +41,11 @@ impl Curve {
 
     /// Move a control point by index. The hour is clamped between its neighbors
     /// so the sorted order is always preserved and the index stays valid mid-drag.
+    ///
+    /// Part of the multi-point curve-editing API. The `Curve` type already
+    /// supports editing; there is no curve-editor UI yet, so these are unused on
+    /// the shipping Windows build and covered only by unit tests for now.
+    #[allow(dead_code)]
     pub fn drag_point(&mut self, index: usize, hour: f32, value: f32) {
         if index >= self.points.len() {
             return;
@@ -60,6 +65,7 @@ impl Curve {
     }
 
     /// Add a point at the given time and value, keeping the list sorted.
+    #[allow(dead_code)] // curve-editing API; no editor UI yet (see drag_point)
     pub fn add_point(&mut self, hour: f32, value: f32) {
         self.points.push(Point { hour, value });
         self.points
@@ -67,6 +73,7 @@ impl Curve {
     }
 
     /// Remove the point at `index`. Does nothing if only one point remains.
+    #[allow(dead_code)] // curve-editing API; no editor UI yet (see drag_point)
     pub fn remove_point(&mut self, index: usize) {
         if self.points.len() > 1 {
             self.points.remove(index);
