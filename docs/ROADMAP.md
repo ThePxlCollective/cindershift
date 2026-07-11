@@ -1,5 +1,11 @@
 # Roadmap
 
+_Status as of v0.3.4 (2026-07-10): Milestones 1, 2, 5, and 6 shipped on Windows.
+Location scheduling and mouse bindings are done. v0.3.4 was a Windows corrective
+release (privacy honesty, settings safety, config hardening, failure feedback) —
+see `docs/PROJECT_STATE.md`. macOS/Linux (M7/M8) remain experimental and
+unverified. The overlay system (M4) was cut; Cindershift runs without animations._
+
 ## Milestone 0 — Harness Foundation ✓ COMPLETE (2026-07-08)
 
 - CLAUDE.md and all docs state files
@@ -24,10 +30,11 @@
 
 **Protected:** Windows feature behavior must be identical before and after.
 
-## Milestone 2 — Local Sun Scheduling
+## Milestone 2 — Sun Scheduling ✓ SHIPPED (v0.3.x)
 
-**Goal:** Day cycle anchors to real sunrise/sunset when user sets a location.
-No network. Nothing leaves the machine.
+**Goal:** Day cycle anchors to real sunrise/sunset when the user sets a location.
+Manual `lat, lon` entry is fully offline; an opt-in Nominatim lookup (disclosed,
+explicit) can resolve a place/postal code. Sunrise/sunset is computed locally.
 
 - [ ] Solar calculation module (`src/sun.rs`)
   - Sunrise/sunset for given lat/lon/date using NOAA algorithm or equivalent
@@ -67,7 +74,7 @@ idle-zero when not playing.
 - [ ] Non-Windows: compile-stub (safe stubs, no runtime effect)
 - [ ] Tests: phrase selection, rate limiting, event scheduling
 
-## Milestone 5 — Mouse-Button Bindings
+## Milestone 5 — Mouse-Button Bindings ✓ SHIPPED
 
 **Goal:** Extend binding model to mouse buttons in addition to keyboard combos.
 
@@ -139,7 +146,7 @@ can be added without rewriting shared logic.
 - [ ] Full test matrix (all platforms)
 - [ ] CI green on all three platforms
 - [ ] Resource check: binary, idle CPU, idle memory within budget
-- [ ] Privacy review: no network calls, no tracking
+- [ ] Privacy review: no background network, opt-in lookup disclosed, no tracking
 - [ ] Opus review (or adversarial self-review if unavailable)
 - [ ] PLATFORM_MATRIX.md fully accurate
 - [ ] README matches what is actually implemented

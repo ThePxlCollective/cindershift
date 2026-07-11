@@ -4,11 +4,16 @@
 
 | Tool | Version | Install |
 |------|---------|---------|
-| Rust (stable) | 1.70+ (tested 1.96.1) | https://rustup.rs |
+| Rust (stable) | 1.74+ (tested 1.97) | https://rustup.rs |
 | rustfmt | bundled with Rust | `rustup component add rustfmt` |
 | clippy | bundled with Rust | `rustup component add clippy` |
+| MinGW-w64 (gcc + binutils) | for the `-gnu` toolchain only | WinLibs (https://winlibs.com) on PATH |
 
-No other tools are required to build or test Cindershift.
+On the default `x86_64-pc-windows-gnu` toolchain, a full MinGW-w64 (gcc and
+binutils, e.g. WinLibs) must be on PATH. Since the optional HTTPS location lookup,
+the build links `windows-sys` import libraries, which the toolchain's bundled
+`dlltool` cannot generate without an assembler (`as`). MSVC-based builds do not
+need this. See D-009 / D-014 in DECISION_LOG.md.
 
 ## Development environment
 
@@ -39,6 +44,7 @@ cargo xtask build-all        # cargo build --release (main crate only)
 cargo xtask ci-check         # fmt + clippy + test + build
 cargo xtask platform-matrix  # print platform support status
 cargo xtask resource-check   # binary size + remind about manual checks
+cargo xtask doc-check        # verify release docs are internally consistent
 cargo xtask release-gate     # full release readiness check
 cargo xtask handoff          # generate session handoff document
 ```

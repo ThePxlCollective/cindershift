@@ -1,65 +1,55 @@
 # Platform Matrix
 
-_Last updated: 2026-07-08_
+_Canonical platform-support record. Last updated: 2026-07-10 (v0.3.4)._
 
-Status labels: `not-impl` | `compile-stub` | `implemented` | `smoke-tested` | `verified` | `release-ready`
+This is the single source of truth for platform support. A duplicate that once
+lived at the repo root has been removed; if you find another matrix anywhere, it
+is stale — this file wins.
+
+Status labels: `not-impl` | `compile-stub` | `implemented` | `smoke-tested` | `verified`
+
+**Windows is the only supported release platform.** macOS and Linux are
+**experimental and unverified**: some backend code exists, but Cindershift has
+never been run on real macOS or Linux hardware, so nothing there is trusted.
 
 ## Feature matrix
 
 | Feature | Windows | macOS | Linux |
 |---------|---------|-------|-------|
-| Warmth/brightness (gamma ramp) | **verified** | compile-stub | compile-stub |
+| Warmth/brightness (gamma ramp) | **verified** | experimental (unverified) | experimental (unverified) |
 | Red modes (color transform) | **verified** | not-impl | not-impl |
 | Red cursor recoloring | **verified** | not-impl | not-impl |
-| System tray / menu bar | **verified** | not-impl | not-impl |
+| System tray / menu bar | **verified** | experimental (unverified) | experimental (unverified) |
 | Settings window | **verified** | not-impl | not-impl |
-| Keyboard hotkey rebinding | **verified** | not-impl | not-impl |
-| Autostart at login | **verified** | not-impl | not-impl |
+| Keyboard hotkey rebinding | **verified** | experimental (unverified) | experimental (unverified) |
+| Mouse-button bindings | **verified** | not-impl | not-impl |
+| Location sun scheduling | **verified** | experimental (unverified) | experimental (unverified) |
+| Location lookup (Nominatim, opt-in) | **verified** | experimental (unverified) | experimental (unverified) |
+| Autostart at login | **verified** | experimental (unverified) | experimental (unverified) |
 | Emergency quit/reset | **verified** | compile-stub | compile-stub |
-| Location-based scheduling | not-impl | not-impl | not-impl |
-| Mouse-button bindings | not-impl | not-impl | not-impl |
-| Transition overlay/animation | not-impl | not-impl | not-impl |
-| Custom day-curve editor | not-impl | not-impl | not-impl |
 
-## CI status
-
-| Job | Windows | macOS | Linux |
-|-----|---------|-------|-------|
-| cargo fmt --check | not wired | not wired | not wired |
-| cargo clippy | not wired | not wired | not wired |
-| cargo test | not wired | not wired | not wired |
-| cargo build --release | not wired | not wired | not wired |
-
-_CI workflow added in harness commit; results pending first Actions run._
+"experimental (unverified)" means backend code is present and compiles, but has
+never run on that OS. It is not shipped, promoted, or supported.
 
 ## Runtime verification environment
 
 | Platform | Hardware | Date | Who |
 |----------|----------|------|-----|
-| Windows 11 | Lenovo Legion 5, i9-14900HX, RTX 4060, AW3423DWF OLED | 2026-07-08 | author |
-| macOS | none | — | — |
-| Linux | none | — | — |
+| Windows 11 | Lenovo Legion 5, i9-14900HX, RTX 4060, AW3423DWF OLED | 2026-07 | author |
+| macOS | none — never run | — | — |
+| Linux | none — never run | — | — |
 
-## macOS implementation notes
+## CI
 
-Required for smoke-tested status:
-- CoreGraphics gamma table (`CGSetDisplayTransferByTable`) for warmth/brightness
-- Full-screen color transform equivalent for red modes (no direct Magnification
-  analog; CGDisplayModeRef or CALayer color matrix are candidates — needs research)
-- NSStatusItem for menu bar
-- AppKit or SwiftUI settings window (or a custom-painted equivalent)
-- Global hotkeys via CGEventTap (Carbon is deprecated)
-- Login item via SMLoginItemSetEnabled or ServiceManagement
+CI compiles all three targets. **Compile success is not runtime verification** —
+a green macOS/Linux build proves only that the code compiles, never that any
+feature works there.
 
-## Linux implementation notes
+## macOS / Linux status
 
-Required for smoke-tested status:
-- XRandR gamma (`XRRSetCrtcGamma`) for warmth/brightness on X11
-- Wayland: no uniform gamma control; wlr-gamma-control-unstable-v1 where supported
-  (sway, river); GNOME/KDE have partial/none. Must document honestly.
-- Red modes: color transform via XRandR or Wayland protocols (no clean universal path)
-- tray: libappindicator / SNI protocol (fragmented: works on GNOME with extension,
-  works natively on KDE and XFCE)
-- Settings: GTK4 or hand-painted X11/Wayland equivalent
-- Global hotkeys: X11 XGrabKey or libxkbcommon; Wayland has no global hotkey API
-- Autostart: XDG desktop file in ~/.config/autostart/
+Both are experimental and unsupported. The backend modules
+(`display/macos.rs`, `display/linux.rs`, and the macOS/Linux arms of
+`runtime.rs` / `platform.rs`) are unverified scaffolding. Red modes are not
+implemented off Windows (they depend on the Windows Magnification color
+transform). See `docs/KNOWN_LIMITATIONS.md` for the specifics that block a
+macOS or Linux release.

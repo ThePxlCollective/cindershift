@@ -18,6 +18,7 @@ use crate::schedule::{target_at, Curve, ScreenTarget};
 use std::ffi::c_void;
 use std::mem;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 type Handle = *mut c_void;
 type HWND = Handle;
@@ -44,6 +45,19 @@ const WM_KEYDOWN: u32 = 0x0100;
 const WM_TIMER: u32 = 0x0113;
 const SYNC_TIMER: usize = 1; // polls the runtime so the card follows the hotkeys
 const PREVIEW_TIMER: usize = 2; // throttles SetDeviceGammaRamp calls while dragging
+
+// Signal (no payload) posted to the settings window by a geocode worker thread
+// when a location lookup finishes. The result itself is handed over through the
+// window's owned `geocode_slot`; this message only wakes the UI to drain it.
+// WM_APP is the base for app-defined messages.
+const WM_APP_GEOCODE_DONE: u32 = 0x8000 + 20;
+// Posted by the location text field's subclass when the user presses Enter, so
+// Enter submits the lookup just like clicking Set (and the field does not beep).
+const WM_APP_LOC_SUBMIT: u32 = 0x8000 + 21;
+
+const WM_CHAR: u32 = 0x0102;
+const VK_RETURN_CHAR: usize = 0x0D;
+const GWLP_WNDPROC: i32 = -4;
 
 // Virtual-key codes used while capturing a binding.
 const VK_SHIFT: i32 = 0x10;
@@ -194,8 +208,8 @@ const TUTORIAL_SLIDES: [(&str, &str); 7] = [
         "Cindershift runs quietly in the system tray and starts with Windows. Click its icon whenever you want to open these settings. It only changes your screen while it is running.",
     ),
     (
-        "Set your location",
-        "Day cycle needs to know roughly where you are so it can follow your local sunrise and sunset. Enter your postal / ZIP code below. This is only used to look up your area's coordinates once; nothing is tracked and nothing about you is stored or sent anywhere else.",
+        "Set your location (optional)",
+        "Day cycle can follow your local sunrise and sunset. Type latitude, longitude and press Set to stay fully offline. Or enter a postal code or place name: pressing Set then sends only what you typed to OpenStreetMap over HTTPS to find its coordinates, and only when you press it. You can skip this and set it later.",
     ),
     (
         "Your screen is safe",
@@ -218,14 +232,22 @@ struct State {
     tutorial_can_skip: bool,  // true on replay (Skip/close allowed), false on first run
     bindings: Bindings,       // working copy, saved as it changes
     capturing: Option<usize>, // index into Action::all() waiting for a key press
+    bind_conflict: Option<Action>, // the action already using a just-attempted trigger
     last_bright: i32,         // last brightness seen from the runtime (to spot hotkey changes)
     last_warmth: i32,         // last warmth seen from the runtime
     location_lat: Option<f64>,
     location_lon: Option<f64>,
     location_city: Option<String>, // display name from geocoding
     geocode_failed: bool,          // true after a failed city lookup
-    edit_city: HWND,               // null except when PAGE_LOCATION is showing
-    hbr_edit: Handle,              // background brush for EDIT controls (campfire palette)
+    geocode_error: Option<crate::geocode::GeocodeError>, // why the last lookup failed
+    looking_up: bool,              // a geocode worker is in flight
+    // Owned hand-off slot for the geocode worker's result. The worker holds a
+    // clone of this Arc and writes into it; the window drains it on the signal
+    // message. Ownership is the Arc itself, so the result is freed deterministically
+    // when both sides drop their clone — no raw pointers cross the thread boundary.
+    geocode_slot: Arc<Mutex<Option<GeocodeOutcome>>>,
+    edit_city: HWND,  // null except when PAGE_LOCATION is showing
+    hbr_edit: Handle, // background brush for EDIT controls (campfire palette)
     f_title: Handle,
     f_label: Handle,
     f_value: Handle,
@@ -379,6 +401,7 @@ extern "system" {
     fn SetWindowLongPtrW(hwnd: HWND, index: i32, value: isize) -> isize;
     fn GetWindowLongPtrW(hwnd: HWND, index: i32) -> isize;
     fn SendMessageW(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT;
+    fn PostMessageW(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> BOOL;
     fn MonitorFromWindow(hwnd: HWND, flags: u32) -> Handle;
     fn GetMonitorInfoW(monitor: Handle, info: *mut MonitorInfo) -> BOOL;
     fn SetWindowPos(hwnd: HWND, after: HWND, x: i32, y: i32, w: i32, h: i32, flags: u32) -> BOOL;
@@ -454,6 +477,8 @@ extern "system" {
     fn GetKeyState(vk: i32) -> i16;
     fn GetWindowTextW(hwnd: HWND, buf: *mut u16, max: i32) -> i32;
     fn SetWindowTextW(hwnd: HWND, text: *const u16) -> BOOL;
+    fn GetParent(hwnd: HWND) -> HWND;
+    fn CallWindowProcW(prev: isize, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT;
 }
 
 #[link(name = "msimg32")]
@@ -614,6 +639,14 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             }
             0
         }
+        WM_APP_GEOCODE_DONE => {
+            on_geocode_done(hwnd);
+            0
+        }
+        WM_APP_LOC_SUBMIT => {
+            on_location_submit(hwnd);
+            0
+        }
         WM_CLOSE => {
             DestroyWindow(hwnd);
             0
@@ -667,12 +700,16 @@ unsafe fn on_create(hwnd: HWND, lp: LPARAM) -> LRESULT {
         tutorial_can_skip: config.tutorial_seen,
         bindings: config.bindings,
         capturing: None,
+        bind_conflict: None,
         last_bright: crate::runtime::current_bright(),
         last_warmth: crate::runtime::current_warmth(),
         location_lat: config.location.as_ref().map(|l| l.latitude),
         location_lon: config.location.as_ref().map(|l| l.longitude),
         location_city: config.location.as_ref().and_then(|l| l.city_name.clone()),
         geocode_failed: false,
+        geocode_error: None,
+        looking_up: false,
+        geocode_slot: Arc::new(Mutex::new(None)),
         edit_city: std::ptr::null_mut(),
         hbr_edit: CreateSolidBrush(SURFACE),
         f_title: mkfont(-22, 600),
@@ -713,8 +750,10 @@ unsafe fn on_destroy(hwnd: HWND) -> LRESULT {
             DeleteObject(f);
         }
     }
-    // Bring the global hotkeys back in line with whatever is now saved (the
+    // Lift any mouse-capture suppression (set while the bindings panel is open),
+    // then bring the global hotkeys back in line with whatever is now saved (the
     // bindings panel suspends them while it is open to capture combos).
+    crate::runtime::set_mouse_capture(false);
     crate::runtime::request_rebind();
     PostQuitMessage(0);
     0
@@ -778,9 +817,6 @@ fn r_tut_loc_set() -> Rect {
 }
 fn r_tut_loc_skip() -> Rect {
     rect(150, 344, 290, 366)
-}
-fn r_loc_row() -> Rect {
-    rect(24, 362, 416, 386)
 }
 fn r_loc_change_btn() -> Rect {
     rect(310, 362, 416, 386)
@@ -871,8 +907,9 @@ fn hit_test_location(x: i32, y: i32) -> u8 {
     HIT_NONE
 }
 
-fn hit_test_tutorial(x: i32, y: i32, step: usize, can_skip: bool, loc_failed: bool) -> u8 {
-    // Close and Skip are only offered on a replay, never on the forced first run.
+fn hit_test_tutorial(x: i32, y: i32, step: usize, can_skip: bool, _loc_failed: bool) -> u8 {
+    // Close and Skip-tour are only offered on a replay, never on the forced first
+    // run — but "Skip location" (below) is always available on the location step.
     if can_skip && r_close().contains(x, y) {
         return HIT_CLOSE;
     }
@@ -880,7 +917,9 @@ fn hit_test_tutorial(x: i32, y: i32, step: usize, can_skip: bool, loc_failed: bo
         if r_tut_loc_set().contains(x, y) {
             return HIT_TUT_SETLOC;
         }
-        if loc_failed && r_tut_loc_skip().contains(x, y) {
+        // Always offer to skip the location step, so onboarding never requires a
+        // location or any network access to complete.
+        if r_tut_loc_skip().contains(x, y) {
             return HIT_TUT_SKIPLOC;
         }
     } else if can_skip && r_tut_skip().contains(x, y) {
@@ -958,10 +997,14 @@ unsafe fn on_lbutton_down(hwnd: HWND, lp: LPARAM) {
         }
         HIT_GEAR => {
             // Open the bindings panel and drop the global hotkeys so every combo
-            // reaches this window for capture.
+            // reaches this window for capture. Also suppress mouse-button dispatch
+            // in the runtime so pressing a side button to bind it cannot also fire
+            // that button's existing action.
             state.page = PAGE_BINDINGS;
             state.capturing = None;
+            state.bind_conflict = None;
             crate::runtime::request_suspend_hotkeys();
+            crate::runtime::set_mouse_capture(true);
             repaint(hwnd);
         }
         HIT_HEADER => {
@@ -1018,10 +1061,14 @@ unsafe fn on_lbutton_down(hwnd: HWND, lp: LPARAM) {
             DestroyWindow(hwnd);
         }
         h if (HIT_SWATCH0..HIT_SWATCH0 + 4).contains(&h) => {
-            let index = (h - HIT_SWATCH0) as usize;
-            state.active_mode = index;
-            crate::runtime::request_red_mode(index);
-            repaint(hwnd);
+            // Ignore swatch clicks when red modes cannot take effect, so the UI
+            // never implies a change that did not happen.
+            if crate::runtime::red_modes_available() {
+                let index = (h - HIT_SWATCH0) as usize;
+                state.active_mode = index;
+                crate::runtime::request_red_mode(index);
+                repaint(hwnd);
+            }
         }
         HIT_LOC_CHANGE => {
             navigate_to_location(hwnd, state);
@@ -1064,25 +1111,14 @@ unsafe fn on_tutorial_click(hwnd: HWND, state: &mut State, x: i32, y: i32) {
             }
         }
         HIT_TUT_SETLOC => {
-            // Look up the entered postal / ZIP code (worldwide, via OpenStreetMap).
-            if let Some(code) = read_edit_str(state.edit_city) {
-                let code = code.trim().to_string();
-                if !code.is_empty() {
-                    match crate::geocode::lookup_postal(&code) {
-                        Some((lat, lon, display)) => {
-                            state.location_lat = Some(lat);
-                            state.location_lon = Some(lon);
-                            state.location_city = Some(display);
-                            state.geocode_failed = false;
-                            save_location(state);
-                        }
-                        None => state.geocode_failed = true,
-                    }
-                    repaint(hwnd);
-                }
+            // Resolve the entered text: coordinates are set offline; a place name
+            // is looked up on a worker thread (disclosed beside the button).
+            if let Some(text) = read_edit_str(state.edit_city) {
+                start_geocode(hwnd, state, &text);
             }
         }
-        // Only offered after a failed lookup, so nobody is stuck offline.
+        // "Skip location" — always available on the location step so nobody is
+        // ever forced to set a location or go online to finish onboarding.
         HIT_TUT_SKIPLOC => {
             if state.tutorial_step + 1 < TUTORIAL_SLIDES.len() {
                 tutorial_leave_step(state);
@@ -1125,6 +1161,7 @@ unsafe fn tutorial_enter_step(hwnd: HWND, state: &mut State) {
             inst,
             std::ptr::null_mut(),
         );
+        subclass_location_edit(state.edit_city);
         SetFocus(state.edit_city);
     }
 }
@@ -1157,6 +1194,8 @@ unsafe fn on_bindings_click(hwnd: HWND, state: &mut State, x: i32, y: i32) {
         HIT_BACK => {
             state.page = PAGE_MAIN;
             state.capturing = None;
+            state.bind_conflict = None;
+            crate::runtime::set_mouse_capture(false);
             crate::runtime::request_rebind();
             repaint(hwnd);
         }
@@ -1170,6 +1209,7 @@ unsafe fn on_bindings_click(hwnd: HWND, state: &mut State, x: i32, y: i32) {
         h if (HIT_BIND0..HIT_BIND0 + 5).contains(&h) => {
             // Arm capture for this action; the next key press becomes its combo.
             state.capturing = Some((h - HIT_BIND0) as usize);
+            state.bind_conflict = None;
             repaint(hwnd);
         }
         _ => {}
@@ -1188,26 +1228,11 @@ unsafe fn on_location_click(hwnd: HWND, state: &mut State, x: i32, y: i32) {
             repaint(hwnd);
         }
         HIT_SET_LOC => {
-            if let Some(code) = read_edit_str(state.edit_city) {
-                let city = code.trim().to_string();
-                if !city.is_empty() {
-                    match crate::geocode::lookup_postal(&city) {
-                        Some((lat, lon, display)) => {
-                            state.location_lat = Some(lat);
-                            state.location_lon = Some(lon);
-                            state.location_city = Some(display);
-                            state.geocode_failed = false;
-                            save_location(state);
-                            // Stay on the location page so the user can see the
-                            // resolved coordinates before going back.
-                            repaint(hwnd);
-                        }
-                        None => {
-                            state.geocode_failed = true;
-                            repaint(hwnd);
-                        }
-                    }
-                }
+            // Coordinates resolve offline; a place name is looked up on a worker
+            // thread. Either way we stay on the page so the user can see the
+            // resolved location before going back.
+            if let Some(text) = read_edit_str(state.edit_city) {
+                start_geocode(hwnd, state, &text);
             }
         }
         HIT_CLEAR_LOC => {
@@ -1242,6 +1267,8 @@ unsafe fn navigate_to_location(hwnd: HWND, state: &mut State) {
         std::ptr::null_mut(),
     );
 
+    subclass_location_edit(state.edit_city);
+
     // Pre-fill with the saved city name (or leave blank).
     if let Some(ref city) = state.location_city {
         SetWindowTextW(state.edit_city, wide(city).as_ptr());
@@ -1258,6 +1285,53 @@ unsafe fn navigate_from_location(state: &mut State) {
     if !state.edit_city.is_null() {
         DestroyWindow(state.edit_city);
         state.edit_city = std::ptr::null_mut();
+    }
+}
+
+/// Subclass a location EDIT control so pressing Enter submits the lookup (like
+/// clicking Set) instead of the control beeping. The control's original window
+/// procedure is stashed in its own `GWLP_USERDATA` (free on a plain EDIT) and
+/// chained for every other message.
+unsafe fn subclass_location_edit(edit: HWND) {
+    // Install our WNDPROC and stash the original in the edit's own USERDATA. The
+    // WNDPROC is handed to SetWindowLongPtrW as the raw pointer it expects: coerce
+    // the fn item to a data pointer, then to the isize the API takes.
+    let proc = location_edit_proc as *const c_void as isize;
+    let orig = SetWindowLongPtrW(edit, GWLP_WNDPROC, proc);
+    SetWindowLongPtrW(edit, GWLP_USERDATA, orig);
+}
+
+unsafe extern "system" fn location_edit_proc(
+    hwnd: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+) -> LRESULT {
+    let orig = GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    // Enter arrives as WM_CHAR with the carriage-return code. Swallow it (so the
+    // single-line edit does not beep) and ask the parent window to submit.
+    if msg == WM_CHAR && wp == VK_RETURN_CHAR {
+        let parent = GetParent(hwnd);
+        if !parent.is_null() {
+            PostMessageW(parent, WM_APP_LOC_SUBMIT, 0, 0);
+        }
+        return 0;
+    }
+    CallWindowProcW(orig, hwnd, msg, wp, lp)
+}
+
+/// Submit the location field's current text (from Enter or the Set button).
+unsafe fn on_location_submit(hwnd: HWND) {
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut State;
+    if ptr.is_null() {
+        return;
+    }
+    let state = &mut *ptr;
+    if state.edit_city.is_null() {
+        return; // not on a page with a location field
+    }
+    if let Some(text) = read_edit_str(state.edit_city) {
+        start_geocode(hwnd, state, &text);
     }
 }
 
@@ -1287,6 +1361,148 @@ fn save_location(state: &State) {
         _ => None,
     };
     config.save();
+}
+
+/// A short human-readable summary of the current location: its place name if one
+/// was resolved by lookup, otherwise the coordinates (the manual-entry case).
+fn location_summary(state: &State) -> String {
+    if let Some(ref city) = state.location_city {
+        city.split(',')
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(",")
+            .trim()
+            .to_string()
+    } else if let (Some(lat), Some(lon)) = (state.location_lat, state.location_lon) {
+        format!(
+            "{:.4}\u{00B0}{}, {:.4}\u{00B0}{}",
+            lat.abs(),
+            if lat >= 0.0 { "N" } else { "S" },
+            lon.abs(),
+            if lon >= 0.0 { "E" } else { "W" },
+        )
+    } else {
+        "Not set".to_string()
+    }
+}
+
+/// The result of a geocode lookup, handed from a worker thread back to the
+/// settings window as an owned, heap-allocated value (see `start_geocode`).
+enum GeocodeOutcome {
+    Found(f64, f64, String),
+    Failed(crate::geocode::GeocodeError),
+}
+
+/// Parse a manually typed "lat, lon" (comma- or whitespace-separated) into valid
+/// coordinates. This path makes no network request at all — it is the offline,
+/// manual location entry. Returns None when the text is not a coordinate pair.
+fn parse_coords(text: &str) -> Option<(f64, f64)> {
+    let cleaned = text.replace(',', " ");
+    let mut parts = cleaned.split_whitespace();
+    let lat: f64 = parts.next()?.parse().ok()?;
+    let lon: f64 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() {
+        return None; // more than two numbers — not a coordinate pair
+    }
+    if crate::geocode::valid_coords(lat, lon) {
+        Some((lat, lon))
+    } else {
+        None
+    }
+}
+
+/// Act on the text the user entered for a location.
+///
+/// If it parses as a coordinate pair we set it directly with no network access
+/// (the manual path). Otherwise we treat it as a place / postal query and hand it
+/// to a background worker so the window thread never blocks on the HTTPS request.
+/// The disclosure that a place lookup goes to OpenStreetMap is shown next to the
+/// button, so pressing it is the user's explicit, informed action.
+unsafe fn start_geocode(hwnd: HWND, state: &mut State, query: &str) {
+    let query = query.trim();
+    if query.is_empty() || state.looking_up {
+        return;
+    }
+
+    // Manual coordinate entry: no request, resolved immediately.
+    if let Some((lat, lon)) = parse_coords(query) {
+        state.location_lat = Some(lat);
+        state.location_lon = Some(lon);
+        state.location_city = None; // manual coords have no place name
+        state.geocode_failed = false;
+        state.geocode_error = None;
+        save_location(state);
+        repaint(hwnd);
+        return;
+    }
+
+    // Place / postal lookup: dispatch to a worker thread.
+    state.looking_up = true;
+    state.geocode_failed = false;
+    state.geocode_error = None;
+    repaint(hwnd);
+
+    // Ownership / lifetime: the worker owns its copy of `query` and a clone of the
+    // result slot (`Arc<Mutex<Option<GeocodeOutcome>>>`). When the lookup finishes
+    // it writes the owned outcome into the slot and posts a *signal-only* message
+    // (no pointer, no data in WPARAM/LPARAM) to wake the window. The result is owned
+    // by the Arc, so it is freed deterministically when the last clone drops —
+    // whether that is the window (on close) or the worker (after it writes). This
+    // removes every hazard of the old raw-pointer hand-off:
+    //   * Window closes before the message is processed: the signal is dropped,
+    //     and the outcome is freed when the Arc clones drop. No leak.
+    //   * HWND is reused by a new window: the signal reaches a *different* State
+    //     with its *own* slot, which is empty, so it is a harmless no-op. The old
+    //     outcome is still freed via its own Arc. No stale pointer is ever read.
+    // The HWND is moved as a `usize` so the closure is `Send`; it is used only to
+    // post the wakeup and is never dereferenced by the worker.
+    let hwnd_bits = hwnd as usize;
+    let owned_query = query.to_string();
+    let slot = Arc::clone(&state.geocode_slot);
+    std::thread::spawn(move || {
+        let outcome = match crate::geocode::lookup_postal(&owned_query) {
+            Ok((lat, lon, name)) => GeocodeOutcome::Found(lat, lon, name),
+            Err(e) => GeocodeOutcome::Failed(e),
+        };
+        if let Ok(mut guard) = slot.lock() {
+            *guard = Some(outcome);
+        }
+        // SAFETY: posting a data-free thread message to our own process. If the
+        // window is gone the post simply fails and the slot is freed with the Arc.
+        unsafe {
+            PostMessageW(hwnd_bits as HWND, WM_APP_GEOCODE_DONE, 0, 0);
+        }
+    });
+}
+
+/// Handle a finished geocode lookup signalled by the worker thread. Drains the
+/// owned result slot and updates the location state. Carries no pointer, so a
+/// signal delivered to a stale or reused window simply finds an empty slot.
+unsafe fn on_geocode_done(hwnd: HWND) {
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut State;
+    if ptr.is_null() {
+        return;
+    }
+    let state = &mut *ptr;
+    let Some(outcome) = state.geocode_slot.lock().ok().and_then(|mut g| g.take()) else {
+        return; // no result waiting (e.g. a signal to a reused window)
+    };
+    state.looking_up = false;
+    match outcome {
+        GeocodeOutcome::Found(lat, lon, name) => {
+            state.location_lat = Some(lat);
+            state.location_lon = Some(lon);
+            state.location_city = Some(name);
+            state.geocode_failed = false;
+            state.geocode_error = None;
+            save_location(state);
+        }
+        GeocodeOutcome::Failed(err) => {
+            state.geocode_failed = true;
+            state.geocode_error = Some(err);
+        }
+    }
+    repaint(hwnd);
 }
 
 /// A key press while a binding cell is armed becomes that action's new combo.
@@ -1321,12 +1537,7 @@ unsafe fn on_key_down(hwnd: HWND, vk: u32) {
         shift: GetKeyState(VK_SHIFT) < 0,
         vk,
     };
-    state
-        .bindings
-        .set(Action::all()[index], Trigger::Key(combo));
-    save_bindings(state);
-    state.capturing = None;
-    repaint(hwnd);
+    assign_binding(hwnd, state, index, Trigger::Key(combo));
 }
 
 /// A mouse-button press while a binding cell is armed sets a mouse trigger.
@@ -1340,9 +1551,23 @@ unsafe fn on_mouse_button_capture(hwnd: HWND, btn: MouseButton) {
     let Some(index) = state.capturing else {
         return;
     };
-    state
-        .bindings
-        .set(Action::all()[index], Trigger::Mouse(btn));
+    assign_binding(hwnd, state, index, Trigger::Mouse(btn));
+}
+
+/// Assign a captured trigger to the action at `index`, unless it duplicates
+/// another action's binding. On a conflict nothing is changed and the clashing
+/// action is remembered so the panel can say which one already uses it — the
+/// duplicate is caught here, before it would ever reach `RegisterHotKey`.
+unsafe fn assign_binding(hwnd: HWND, state: &mut State, index: usize, trigger: Trigger) {
+    let action = Action::all()[index];
+    if let Some(other) = state.bindings.action_using(trigger, action) {
+        state.bind_conflict = Some(other);
+        // Stay armed so the user can immediately try a different key or button.
+        repaint(hwnd);
+        return;
+    }
+    state.bindings.set(action, trigger);
+    state.bind_conflict = None;
     save_bindings(state);
     state.capturing = None;
     repaint(hwnd);
@@ -1700,7 +1925,10 @@ unsafe fn draw_card(dc: Handle, state: &State) {
         state.day_cycle,
     );
 
-    // Red-mode swatches.
+    // Red-mode swatches. When the Magnification color transform is unavailable,
+    // the modes cannot take effect, so say so plainly and show them inert rather
+    // than letting a click imply the screen changed.
+    let red_ok = crate::runtime::red_modes_available();
     text(
         dc,
         "Red mode",
@@ -1709,12 +1937,22 @@ unsafe fn draw_card(dc: Handle, state: &State) {
         TEXT,
         state.f_label,
     );
+    if !red_ok {
+        text(
+            dc,
+            "Unavailable on this PC",
+            &rect(150, 270, 416, 290),
+            RIGHT,
+            TEXT_MUTED,
+            state.f_small,
+        );
+    }
     for i in 0..4 {
         let rc = r_swatch(i);
         let cx = (rc.left + rc.right) / 2;
         let cy = (rc.top + rc.bottom) / 2;
-        let active = state.active_mode == i as usize;
-        let hover = state.hovered == HIT_SWATCH0 + i as u8;
+        let active = red_ok && state.active_mode == i as usize;
+        let hover = red_ok && state.hovered == HIT_SWATCH0 + i as u8;
         let (ring, ring_w) = if active {
             (EMBER_HI, 3)
         } else if hover {
@@ -1722,7 +1960,13 @@ unsafe fn draw_card(dc: Handle, state: &State) {
         } else {
             (RING_IDLE, 2)
         };
-        fill_circle(dc, cx, cy, 18, SWATCH_COLORS[i as usize], ring, ring_w);
+        // Grey the swatch fills out when red modes cannot be applied.
+        let fill = if red_ok {
+            SWATCH_COLORS[i as usize]
+        } else {
+            rgb(70, 66, 62)
+        };
+        fill_circle(dc, cx, cy, 18, fill, ring, ring_w);
         let caption = if active { TEXT } else { TEXT_MUTED };
         text(
             dc,
@@ -1904,46 +2148,65 @@ unsafe fn draw_tutorial_page(dc: Handle, state: &State) {
             TEXT,
             state.f_small,
         );
-        // The postal-code EDIT control paints itself; draw its Set button.
+        // The postal-code EDIT control paints itself; draw its Set button. While a
+        // lookup is in flight the button dims so it reads as busy.
         let setb = r_tut_loc_set();
-        let fill = if state.hovered == HIT_TUT_SETLOC {
+        let fill = if state.looking_up {
+            SURFACE
+        } else if state.hovered == HIT_TUT_SETLOC {
             EMBER_HI
         } else {
             EMBER
         };
         solid_round(dc, &setb, 9, fill);
-        text(dc, "Set", &setb, CENTER, INK, state.f_value);
-        // Status under the input: the resolved place, or an error plus a skip link.
-        if state.geocode_failed {
+        let set_color = if state.looking_up { TEXT_MUTED } else { INK };
+        text(dc, "Set", &setb, CENTER, set_color, state.f_value);
+
+        // Status under the input: looking-up, an error, or the resolved place.
+        let status_rc = rect(40, 288, W - 40, 330);
+        if state.looking_up {
             text(
                 dc,
-                "Couldn't find that code \u{2014} check it and try again,",
-                &rect(40, 288, W - 40, 332),
+                "Looking up that place with OpenStreetMap...",
+                &status_rc,
+                DT_LEFT | DT_WORDBREAK,
+                EMBER,
+                state.f_small,
+            );
+        } else if state.geocode_failed {
+            let msg = state
+                .geocode_error
+                .map(|e| e.message())
+                .unwrap_or("Couldn't find that place. Check it, or enter coordinates.");
+            text(
+                dc,
+                msg,
+                &status_rc,
                 DT_LEFT | DT_WORDBREAK,
                 TEXT_MUTED,
                 state.f_small,
             );
-            let skip = r_tut_loc_skip();
-            let color = if state.hovered == HIT_TUT_SKIPLOC {
-                TEXT
-            } else {
-                EMBER
-            };
-            text(dc, "or skip for now", &skip, CENTER, color, state.f_small);
         } else if loc_set {
-            if let Some(ref place) = state.location_city {
-                let short: String = place.split(',').take(2).collect::<Vec<_>>().join(",");
-                let msg = format!("Location set: {}", short.trim());
-                text(
-                    dc,
-                    &msg,
-                    &rect(40, 288, W - 40, 332),
-                    DT_LEFT | DT_WORDBREAK,
-                    EMBER,
-                    state.f_small,
-                );
-            }
+            let msg = format!("Location set: {}", location_summary(state));
+            text(
+                dc,
+                &msg,
+                &status_rc,
+                DT_LEFT | DT_WORDBREAK,
+                EMBER,
+                state.f_small,
+            );
         }
+
+        // "Skip location" is always available so onboarding never requires a
+        // location or any network access.
+        let skip = r_tut_loc_skip();
+        let color = if state.hovered == HIT_TUT_SKIPLOC {
+            TEXT
+        } else {
+            TEXT_MUTED
+        };
+        text(dc, "Skip location", &skip, CENTER, color, state.f_small);
     } else {
         text(
             dc,
@@ -2098,17 +2361,46 @@ unsafe fn draw_bindings(dc: Handle, state: &State) {
             let ch = state.hovered == HIT_CLEAR0 + i as u8;
             draw_cross(dc, &clear, 5, 2, if ch { EMBER } else { TEXT_MUTED });
         }
+
+        // Flag a key binding the OS refused to register (in use by another app
+        // or a duplicate), so a silently-dead shortcut is visible here.
+        let failed = crate::runtime::hotkey_failed_mask() & (1 << i) != 0;
+        if failed && bound.is_some() && !capturing {
+            text(
+                dc,
+                "not registered",
+                &rect(176, top + 34, 388, top + 50),
+                LEFT,
+                rgb(220, 110, 90),
+                state.f_small,
+            );
+        }
     }
 
     let hint_y = BIND_TOP + 5 * BIND_ROW_H + 4;
-    text(
-        dc,
-        "Click a shortcut, then press a key combo or a side/middle mouse button. Esc cancels.",
-        &rect(24, hint_y, 416, hint_y + 18),
-        LEFT,
-        TEXT_MUTED,
-        state.f_small,
-    );
+    // A conflict from the last capture attempt takes priority over the generic hint.
+    if let Some(other) = state.bind_conflict {
+        text(
+            dc,
+            &format!(
+                "That shortcut is already used by \"{}\". Pick another.",
+                other.label()
+            ),
+            &rect(24, hint_y, 416, hint_y + 18),
+            LEFT,
+            rgb(230, 150, 90),
+            state.f_small,
+        );
+    } else {
+        text(
+            dc,
+            "Click a shortcut, then press a key combo or a side/middle mouse button. Esc cancels.",
+            &rect(24, hint_y, 416, hint_y + 18),
+            LEFT,
+            TEXT_MUTED,
+            state.f_small,
+        );
+    }
 }
 
 /// The location page: back button, title, a city-name EDIT control,
@@ -2127,7 +2419,7 @@ unsafe fn draw_location_page(dc: Handle, state: &State) {
 
     text(
         dc,
-        "Enter your postal / ZIP code to set your local sunrise and sunset times.",
+        "Enter latitude, longitude (offline), or a postal code / place name.",
         &rect(24, 56, 416, 76),
         LEFT,
         TEXT_MUTED,
@@ -2136,7 +2428,7 @@ unsafe fn draw_location_page(dc: Handle, state: &State) {
 
     text(
         dc,
-        "Postal / ZIP code",
+        "Location",
         &rect(24, 98, 260, 116),
         LEFT,
         TEXT,
@@ -2144,41 +2436,35 @@ unsafe fn draw_location_page(dc: Handle, state: &State) {
     );
     // The EDIT control paints itself — just draw the label and status text.
 
-    if state.geocode_failed {
+    // Disclosure sits right beside the input and Set button, so a place lookup is
+    // always an informed, explicit choice.
+    text(
+        dc,
+        "A place name is sent to OpenStreetMap over HTTPS when you press Set. Coordinates stay on your machine.",
+        &rect(24, 196, 416, 236),
+        DT_LEFT | DT_WORDBREAK,
+        TEXT_MUTED,
+        state.f_small,
+    );
+
+    let status_rc = rect(24, 158, 416, 178);
+    if state.looking_up {
+        text(dc, "Looking up...", &status_rc, LEFT, EMBER, state.f_small);
+    } else if state.geocode_failed {
+        let msg = state
+            .geocode_error
+            .map(|e| e.message())
+            .unwrap_or("Couldn't find that place. Check it, or enter coordinates.");
+        text(dc, msg, &status_rc, LEFT, EMBER, state.f_small);
+    } else if state.location_lat.is_some() {
         text(
             dc,
-            "Code not found. Check it and try again.",
-            &rect(24, 158, 416, 176),
-            LEFT,
-            EMBER,
-            state.f_small,
-        );
-    } else if let Some(ref city) = state.location_city {
-        text(
-            dc,
-            city,
-            &rect(24, 158, 416, 176),
+            &location_summary(state),
+            &status_rc,
             LEFT,
             TEXT_MUTED,
             state.f_small,
         );
-        if let (Some(lat), Some(lon)) = (state.location_lat, state.location_lon) {
-            let coord_str = format!(
-                "{:.4}\u{00B0}{},  {:.4}\u{00B0}{}",
-                lat.abs(),
-                if lat >= 0.0 { "N" } else { "S" },
-                lon.abs(),
-                if lon >= 0.0 { "E" } else { "W" },
-            );
-            text(
-                dc,
-                &coord_str,
-                &rect(24, 178, 416, 196),
-                LEFT,
-                TEXT_MUTED,
-                state.f_small,
-            );
-        }
     }
 
     let set_rc = r_loc_set_btn();

@@ -144,7 +144,10 @@ impl MouseButton {
     }
 
     /// The numeric code used internally: Middle=3, X1=1, X2=2. These match the
-    /// values the runtime posts via WM_APP_MOUSE_BUTTON.
+    /// values the runtime posts via WM_APP_MOUSE_BUTTON. The inverse of
+    /// `from_code`; kept as the documented source of that mapping and exercised
+    /// by the round-trip test.
+    #[allow(dead_code)]
     pub fn code(self) -> u32 {
         match self {
             MouseButton::X1 => 1,
@@ -218,6 +221,17 @@ impl Bindings {
     pub fn entries(&self) -> &[(Action, Trigger)] {
         &self.entries
     }
+
+    /// The action, other than `except`, already bound to `trigger`, if any. Used
+    /// by the bindings panel to catch a duplicate before it is assigned, since two
+    /// actions on the same key or button would collide (the OS refuses to register
+    /// the same global hotkey twice, and one mouse button can only do one thing).
+    pub fn action_using(&self, trigger: Trigger, except: Action) -> Option<Action> {
+        self.entries
+            .iter()
+            .find(|(a, t)| *a != except && *t == trigger)
+            .map(|(a, _)| *a)
+    }
 }
 
 impl Default for Bindings {
@@ -254,6 +268,42 @@ impl Default for Bindings {
             }),
         );
         b
+    }
+}
+
+/// A readable name for a Windows virtual-key code, for showing a combo.
+pub fn vk_label(vk: u32) -> String {
+    match vk {
+        0x08 => "Backspace".into(),
+        0x09 => "Tab".into(),
+        0x0D => "Enter".into(),
+        0x1B => "Esc".into(),
+        0x20 => "Space".into(),
+        0x21 => "PgUp".into(),
+        0x22 => "PgDn".into(),
+        0x23 => "End".into(),
+        0x24 => "Home".into(),
+        0x25 => "Left".into(),
+        0x26 => "Up".into(),
+        0x27 => "Right".into(),
+        0x28 => "Down".into(),
+        0x2D => "Insert".into(),
+        0x2E => "Delete".into(),
+        0x30..=0x39 => ((b'0' + (vk - 0x30) as u8) as char).to_string(),
+        0x41..=0x5A => ((b'A' + (vk - 0x41) as u8) as char).to_string(),
+        0x70..=0x87 => format!("F{}", vk - 0x6F),
+        0xBA => ";".into(),
+        0xBB => "=".into(),
+        0xBC => ",".into(),
+        0xBD => "-".into(),
+        0xBE => ".".into(),
+        0xBF => "/".into(),
+        0xC0 => "`".into(),
+        0xDB => "[".into(),
+        0xDC => "\\".into(),
+        0xDD => "]".into(),
+        0xDE => "'".into(),
+        other => format!("Key {:#04X}", other),
     }
 }
 
@@ -348,40 +398,33 @@ mod tests {
             "Side button 1 (Back)"
         );
     }
-}
 
-/// A readable name for a Windows virtual-key code, for showing a combo.
-pub fn vk_label(vk: u32) -> String {
-    match vk {
-        0x08 => "Backspace".into(),
-        0x09 => "Tab".into(),
-        0x0D => "Enter".into(),
-        0x1B => "Esc".into(),
-        0x20 => "Space".into(),
-        0x21 => "PgUp".into(),
-        0x22 => "PgDn".into(),
-        0x23 => "End".into(),
-        0x24 => "Home".into(),
-        0x25 => "Left".into(),
-        0x26 => "Up".into(),
-        0x27 => "Right".into(),
-        0x28 => "Down".into(),
-        0x2D => "Insert".into(),
-        0x2E => "Delete".into(),
-        0x30..=0x39 => ((b'0' + (vk - 0x30) as u8) as char).to_string(),
-        0x41..=0x5A => ((b'A' + (vk - 0x41) as u8) as char).to_string(),
-        0x70..=0x87 => format!("F{}", vk - 0x6F),
-        0xBA => ";".into(),
-        0xBB => "=".into(),
-        0xBC => ",".into(),
-        0xBD => "-".into(),
-        0xBE => ".".into(),
-        0xBF => "/".into(),
-        0xC0 => "`".into(),
-        0xDB => "[".into(),
-        0xDC => "\\".into(),
-        0xDD => "]".into(),
-        0xDE => "'".into(),
-        other => format!("Key {:#04X}", other),
+    #[test]
+    fn action_using_finds_a_conflicting_action() {
+        let combo = Trigger::Key(KeyCombo {
+            ctrl: true,
+            alt: true,
+            shift: false,
+            vk: 0x52,
+        });
+        let mut b = Bindings::empty();
+        b.set(Action::ToggleRedMode, combo);
+        // The same combo is used by ToggleRedMode; a different action sees it.
+        assert_eq!(
+            b.action_using(combo, Action::BrightnessUp),
+            Some(Action::ToggleRedMode)
+        );
+        // Excluding the action that owns it reports no conflict.
+        assert_eq!(b.action_using(combo, Action::ToggleRedMode), None);
+    }
+
+    #[test]
+    fn action_using_ignores_unrelated_triggers() {
+        let btn = Trigger::Mouse(MouseButton::X1);
+        let other = Trigger::Mouse(MouseButton::X2);
+        let mut b = Bindings::empty();
+        b.set(Action::WarmerNow, btn);
+        // A different button is not a conflict.
+        assert_eq!(b.action_using(other, Action::CoolerNow), None);
     }
 }

@@ -14,7 +14,7 @@ It stays out of your way. Small, quiet, and you can bind everything to whatever 
 
 ## What it does
 
-- Shifts warmth and brightness automatically through the day on a built-in schedule (location-aware scheduling is on the way)
+- Shifts warmth and brightness automatically through the day, either on a built-in schedule or anchored to your local sunrise and sunset
 - A true red light mode you trigger whenever you need it, not a red tint layered over the screen
 - Brightness you can drop lower than your monitor normally allows, which also helps with the flicker some screens get at low brightness
 - Bind any action to any key combo or mouse side button you want
@@ -30,13 +30,27 @@ There are three red modes and you cycle through them with a key:
 - Pure red drops green and blue completely, which is the simplest and most solid version. This is my personal favorite; it is my love child and you can't take him from me. 
 - Amber is monochrome's softer cousin. Same readable idea, but it lands on a warm amber glow instead of a hard red, which is gentler on the eyes.
 
+## Location and privacy
+
+Cindershift is a local app. It does not phone home, has no telemetry, and makes
+no network calls on its own. There is exactly one thing that can go online, and
+only when you ask for it: looking up your location for the Day cycle.
+
+You set your location in Settings, and you choose how. Type your latitude and
+longitude and it stays fully offline, worked out on your own machine. Or type a
+postal code or place name and press Set, and it sends just that text to
+OpenStreetMap to find the coordinates. The screen tells you that before you
+press it, and it only happens on that press. You can also skip location entirely
+and Day cycle falls back to fixed clock times. Whatever you pick, nothing about
+you is tracked and nothing is stored anywhere but your own config file.
+
 ## Brightness
 
 Cindershift dims in software instead of leaning on your monitor's own brightness. That matters for two reasons. It works the same on every display, including external monitors that ignore brightness controls, and it can go darker than the hardware usually lets you. It also keeps a lot of screens out of the low brightness range where they start to flicker, which is a known cause of eye strain and headaches.
 
 ## Where it's at
 
-Windows is ready to use. The daily warmth and brightness cycle, all three red modes, the red cursor, the tray icon, and the settings window are working. macOS and Linux are still being built out, so for now this is Windows only. Downloads show up on the releases page.
+Windows is ready to use. The daily warmth and brightness cycle, all three red modes, the red cursor, the tray icon, the settings window, and location scheduling are all working. macOS and Linux are experimental and unverified. Some backend code exists, but Cindershift has never actually run on a Mac or a Linux box, so for now this is Windows only and Windows is the only platform I stand behind. Downloads show up on the releases page.
 
 ## Install (Windows)
 
@@ -64,7 +78,9 @@ Click the **Keys** label in the top-right of the settings window to open the bin
 
 ## Build from source
 
-You need Rust. Then:
+You need Rust. On the default `x86_64-pc-windows-gnu` toolchain you also need a
+full MinGW-w64 (gcc and binutils, for example the WinLibs build) on your PATH, so
+the HTTPS location lookup can link. Then:
 
     cargo build --release
     ./target/release/cindershift install

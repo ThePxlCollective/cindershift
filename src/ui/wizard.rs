@@ -37,15 +37,11 @@ const DEFAULT_CHARSET: u32 = 1;
 const CLEARTYPE_QUALITY: u32 = 5;
 
 // Colors — same palette as settings.rs.
-const BG_TOP: u32 = rgb(14, 12, 22);
-const BG_BOT: u32 = rgb(44, 28, 14);
 const EMBER: u32 = rgb(210, 120, 40);
 const EMBER_HI: u32 = rgb(255, 165, 60);
 const TEXT: u32 = rgb(230, 218, 196);
 const TEXT_MUTED: u32 = rgb(140, 128, 108);
 const INK: u32 = rgb(20, 14, 8);
-const SURFACE: u32 = rgb(32, 26, 18);
-const SURFACE_HI: u32 = rgb(52, 42, 28);
 const CHECK_BG: u32 = rgb(24, 20, 14);
 
 const W: i32 = 440;
@@ -121,22 +117,6 @@ struct WndClassExW {
 }
 
 #[repr(C)]
-struct CreateStructW {
-    lp_create_params: *mut c_void,
-    h_instance: HINSTANCE,
-    h_menu: Handle,
-    hwnd_parent: HWND,
-    cy: i32,
-    cx: i32,
-    y: i32,
-    x: i32,
-    style: i32,
-    lpsz_name: *const u16,
-    lpsz_class: *const u16,
-    dw_ex_style: u32,
-}
-
-#[repr(C)]
 struct GradientRect {
     upper_left: u32,
     lower_right: u32,
@@ -179,11 +159,7 @@ extern "system" {
     fn InvalidateRect(hwnd: HWND, rect: *const Rect, erase: i32) -> i32;
     fn GetWindowLongPtrW(hwnd: HWND, idx: i32) -> isize;
     fn SetWindowLongPtrW(hwnd: HWND, idx: i32, val: isize) -> isize;
-    fn GetClientRect(hwnd: HWND, rc: *mut Rect) -> i32;
     fn SendMessageW(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT;
-    fn GetCursorPos(pt: *mut Point) -> i32;
-    fn ScreenToClient(hwnd: HWND, pt: *mut Point) -> i32;
-    fn SetCapture(hwnd: HWND) -> HWND;
     fn ReleaseCapture() -> i32;
     fn GetSystemMetrics(idx: i32) -> i32;
     fn SetWindowPos(
@@ -243,7 +219,6 @@ extern "system" {
     fn DrawTextW(hdc: Handle, text: *const u16, len: i32, rc: *mut Rect, fmt: u32) -> i32;
     fn CreateSolidBrush(color: u32) -> Handle;
     fn FillRect(hdc: Handle, rc: *const Rect, brush: Handle) -> i32;
-    fn Ellipse(hdc: Handle, l: i32, t: i32, r: i32, b: i32) -> i32;
     fn CreatePen(style: i32, width: i32, color: u32) -> Handle;
     fn MoveToEx(hdc: Handle, x: i32, y: i32, old: *mut c_void) -> i32;
     fn LineTo(hdc: Handle, x: i32, y: i32) -> i32;
