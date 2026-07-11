@@ -323,6 +323,20 @@ fn autostart_command(action: Option<&str>) {
     }
 }
 
+/// Format a latitude/longitude for display with the correct hemisphere labels,
+/// using absolute values. Latitude reads N when non-negative and S when negative;
+/// longitude reads E when non-negative and W when negative. Zero (and negative
+/// zero) uses the non-negative label by convention: `0.0000°N, 0.0000°E`.
+fn format_coords(lat: f64, lon: f64) -> String {
+    format!(
+        "{:.4}°{}, {:.4}°{}",
+        lat.abs(),
+        if lat < 0.0 { "S" } else { "N" },
+        lon.abs(),
+        if lon < 0.0 { "W" } else { "E" },
+    )
+}
+
 fn location_command(mut args: impl Iterator<Item = String>) {
     match args.next().as_deref() {
         Some("clear") => {
@@ -338,8 +352,8 @@ fn location_command(mut args: impl Iterator<Item = String>) {
             let config = Config::load();
             match &config.location {
                 Some(loc) => println!(
-                    "Location: {:.4}°N, {:.4}°E — Day cycle follows real sunrise/sunset.",
-                    loc.latitude, loc.longitude
+                    "Location: {} — Day cycle follows real sunrise/sunset.",
+                    format_coords(loc.latitude, loc.longitude)
                 ),
                 None => {
                     println!("No location set. Day cycle uses fixed clock times.");
@@ -361,7 +375,7 @@ fn location_command(mut args: impl Iterator<Item = String>) {
                         city_name: None,
                     });
                     if config.save() {
-                        println!("Location set to {lat:.4}°N, {lon:.4}°E.");
+                        println!("Location set to {}.", format_coords(lat, lon));
                         println!("Day cycle will now follow the real sunrise and sunset.");
                     } else {
                         println!("Could not save location.");
@@ -397,5 +411,41 @@ fn print_schedule() {
             target.warmth_kelvin,
             target.brightness * 100.0
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn coords_north_east() {
+        assert_eq!(format_coords(51.5, 0.13), "51.5000°N, 0.1300°E");
+    }
+
+    #[test]
+    fn coords_north_west() {
+        // The bug this fixes: a negative longitude must read W, not E.
+        assert_eq!(format_coords(51.5, -0.13), "51.5000°N, 0.1300°W");
+    }
+
+    #[test]
+    fn coords_south_east() {
+        assert_eq!(format_coords(-33.8688, 151.2093), "33.8688°S, 151.2093°E");
+    }
+
+    #[test]
+    fn coords_south_west() {
+        assert_eq!(format_coords(-33.8688, -70.6693), "33.8688°S, 70.6693°W");
+    }
+
+    #[test]
+    fn coords_zero_uses_positive_labels() {
+        assert_eq!(format_coords(0.0, 0.0), "0.0000°N, 0.0000°E");
+    }
+
+    #[test]
+    fn coords_negative_zero_treated_as_positive() {
+        assert_eq!(format_coords(-0.0, -0.0), "0.0000°N, 0.0000°E");
     }
 }

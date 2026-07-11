@@ -26,7 +26,7 @@ const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
 
 /// Sent with every request so Nominatim can identify the client, as its usage
 /// policy requires. Points at the project so an operator can reach the author.
-const USER_AGENT: &str = "Cindershift/0.3.4 (+https://github.com/ThePxlCollective/cindershift)";
+const USER_AGENT: &str = "Cindershift/0.3.5 (+https://github.com/ThePxlCollective/cindershift)";
 
 /// What can go wrong resolving a location. Surfaced to the settings UI so it can
 /// tell the difference between "couldn't reach the service" and "no such place".

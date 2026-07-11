@@ -1,16 +1,16 @@
 # Project State
 
-_Canonical current-state record. Last updated: 2026-07-10 (v0.3.4 — Windows corrective release)._
+_Canonical current-state record. Last updated: 2026-07-11 (v0.3.5 — patch)._
 
 ## At a glance
 
 | Item | Value |
 |------|-------|
-| Version | 0.3.4 |
+| Version | 0.3.5 |
 | Toolchain | stable-x86_64-pc-windows-gnu (MinGW-w64 / WinLibs for linking) |
 | Dependencies | serde, toml, ureq (native-tls only), serde_json; gtk (Linux only) |
 | Supported release platform | Windows only |
-| Automated tests: 57 (56 run + 1 ignored display test); run `cargo test` |
+| Automated tests: 63 (62 run + 1 ignored display test); run `cargo test` |
 | Binary size | ~2 MB (release build) |
 
 ## Platform status
@@ -23,6 +23,13 @@ _Canonical current-state record. Last updated: 2026-07-10 (v0.3.4 — Windows co
 
 macOS and Linux are experimental and unsupported. See
 `docs/PLATFORM_MATRIX.md` (the canonical matrix) for the per-feature breakdown.
+
+## What v0.3.5 changed (patch)
+
+- **Fixed the CLI coordinate display.** `cindershift location status` and the
+  "location set" message now label hemispheres correctly (N/S for latitude, E/W
+  for longitude) using absolute values, instead of always printing N/E. Zero uses
+  the positive labels (`0°N, 0°E`) by convention.
 
 ## What v0.3.4 changed (Windows corrective release)
 
