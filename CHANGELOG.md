@@ -3,6 +3,13 @@
 All notable changes to Cindershift, newest first. Dates are when each version
 was released.
 
+## v0.3.5
+
+- Fixed: `cindershift location status` (and the message when you set a location)
+  showed a west longitude with an E. A place like New York now reads
+  40.7128 degrees N, 74.0060 degrees W instead of a negative number with an E.
+  Latitudes south of the equator read S, longitudes west of Greenwich read W.
+
 ## v0.3.4
 
 A Windows correctness pass. No new features, just making the app honest and
