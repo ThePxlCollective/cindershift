@@ -6,6 +6,12 @@ Cindershift shifts the color and brightness of your screen through the day so yo
 
 It stays out of your way. Small, quiet, and you can bind everything to whatever keys you want.
 
+<p align="center">
+  <img src="docs/red-modes.jpg" alt="The same desktop shown normal, then in pure red, monochrome red, and amber" width="380">
+</p>
+
+<p align="center"><em>The same desktop with the effect off, then pure red, monochrome red, and amber. This is a phone photo of the screen, not a screenshot &mdash; Cindershift changes the actual light coming off the panel, so a screen capture never shows it. That is the whole point: real red light, not a tint layered on top.</em></p>
+
 ## What it does
 
 - Shifts warmth and brightness automatically through the day on a built-in schedule (location-aware scheduling is on the way)
