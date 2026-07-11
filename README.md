@@ -10,7 +10,7 @@ It stays out of your way. Small, quiet, and you can bind everything to whatever 
   <img src="docs/red-modes.jpg" alt="The same desktop shown normal, then in pure red, monochrome red, and amber" width="380">
 </p>
 
-<p align="center"><em>The same desktop with the effect off, then pure red, monochrome red, and amber. This is a phone photo of the screen, not a screenshot &mdash; Cindershift changes the actual light coming off the panel, so a screen capture never shows it. That is the whole point: real red light, not a tint layered on top.</em></p>
+<p align="center"><em>The same desktop with the effect off, then pure red, monochrome red, and amber. This is a phone photo of the screen, not a screenshot - Cindershift changes the actual light coming off the panel, so a screen capture never shows it. That is the whole point: real red light, not a tint layered on top.</em></p>
 
 ## What it does
 
