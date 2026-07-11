@@ -560,7 +560,7 @@ fn show_location_dialog(
             let city = text.trim().to_string();
             if !city.is_empty() {
                 match crate::geocode::lookup(&city) {
-                    Some((lat, lon, display)) => {
+                    Ok((lat, lon, display)) => {
                         {
                             let mut s = state.borrow_mut();
                             s.location_lat = Some(lat);
@@ -570,7 +570,7 @@ fn show_location_dialog(
                         loc_lbl.set_text(&display);
                         change_btn.set_label("Change");
                     }
-                    None => {
+                    Err(_) => {
                         let err = gtk::MessageDialog::new(
                             Some(parent),
                             gtk::DialogFlags::MODAL,
